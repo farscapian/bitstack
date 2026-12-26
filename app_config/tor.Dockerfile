@@ -1,6 +1,9 @@
 # ---- tor hidden service publishing electrs' Electrum RPC endpoint ----
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends tor \
+# BITSTACK_TOR_IMAGE_VERSION: changing it invalidates the cached apt layer
+ARG TOR_IMAGE_VERSION
+RUN echo "local/tor image version ${TOR_IMAGE_VERSION}" \
+      && apt-get update && apt-get install -y --no-install-recommends tor \
       && rm -rf /var/lib/apt/lists/*
 COPY torrc /etc/tor/torrc
 COPY tor-entrypoint.sh /usr/local/bin/tor-entrypoint.sh

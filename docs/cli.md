@@ -47,6 +47,11 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     so they're as visible/backupable as `~/.bitcoin` is) and deploys the
     stack (idempotent). Also waits for the `tor` service to publish its
     hidden service and prints the onion address.
+    electrs 0.12+ needs Bitcoin Core 31+ with the REST API on; `btc-stack.yml`
+    passes that and a higher `-rpcmaxconnections` as bitcoind arguments, so
+    they apply whatever `~/.bitcoin/bitcoin.conf` says. The electrs index
+    lives in `~/.bitstack/electrs-db/bindex`; an index left by 0.11 or older
+    in `~/.bitstack/electrs-db/bitcoin` is unused and can be deleted.
   - `bitstack down` -- stop the stack; node data is left in place
   - `bitstack restart` -- `bitstack down` followed by `bitstack up`
   - `bitstack reset` -- stop the stack, remove `~/.bitstack/electrs-db`,
@@ -102,8 +107,8 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     pull or build.
   - `bitstack sparrow [local|onion]` -- install Sparrow (host GUI wallet)
     into `/opt/sparrow` if not already present, verifying the release
-    tarball via GPG signature + SHA256 manifest (idempotent -- skipped once
-    already installed, seeding `~/.sparrow/config` from `sparrow-config.json`
+    tarball via GPG signature + SHA256 manifest (updated on a later run once a
+    newer release exists, tracked in `/opt/sparrow/.bitstack-version`; seeding `~/.sparrow/config` from `sparrow-config.json`
     on that first install only), then launch it, patching
     `~/.sparrow/config`'s server fields (via `jq`) to point at either the
     local electrs (`tcp://127.0.0.1:50001`) or the onion endpoint. With no
@@ -135,6 +140,53 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
   seed file -- runtime detection on every launch (above) is the sole
   source of truth for it.
 
+  - `bitstack bisq` -- install Bisq (host GUI app, a decentralized P2P
+    bitcoin exchange) into `/opt/bisq` if missing or outdated, verifying
+    the downloaded `.deb` release asset via its own detached GPG signature
+    (Bisq signs each binary individually -- no signed manifest like
+    Sparrow's) against the signing key fetched from bisq.network
+    (independent of GitHub, same reasoning as Sparrow's keybase.io fetch).
+    The `.deb` is extracted with `dpkg -x` rather than installed via
+    `dpkg -i`/`apt` -- no system package registration, matching Sparrow's
+    self-contained-under-`/opt` approach -- and its own bundled desktop
+    entry is copied as-is (it already has correct absolute `Exec`/`Icon`
+    paths for `/opt/bisq`). Before launching, idempotently ensures the
+    shared `bitcoin.conf` -- the same file bitcoind and electrs both use --
+    has `peerbloomfilters=1` (Bisq's SPV wallet needs it; `server=1`,
+    `listen=1`, `prune=0` are already required by electrs and already in
+    `app_config/bitcoin.conf`), appending it to a previously-deployed
+    config that predates this setting and warning that `bitstack restart`
+    is needed to apply it if bitcoind is currently running; a no-op with a
+    pointer to `bitstack up` if no `bitcoin.conf` has been deployed at all
+    yet. Unlike `bitstack sparrow`, this has no dependency on the stack
+    being up or on electrs at all -- Bisq talks to bitcoind directly over
+    the Bitcoin P2P port (8333, already published to the host by
+    `btc-stack.yml`) for its own SPV wallet, and runs its own trading
+    network over its own bundled Tor client. (`bitstack sparrow` itself
+    still requires electrs running first -- unchanged by this command.)
+
+  - `bitstack clightning` -- deploy a Core Lightning (lightningd) node
+    (the signed static release, with `bitcoin-cli` from the running bitcoind
+    image) against the local bitcoind, as its own separate docker-swarm stack
+    (`cln-stack.yml`, deployed under `BITSTACK_CLN_STACK_NAME`, not
+    `BITSTACK_STACK_NAME`) joining the same overlay network `btc-stack.yml`
+    already created. Unlike `bitstack sparrow`/`bitstack bisq` (host GUI
+    apps installed under `/opt`), this is a dockerized service built the
+    same way as `bitstack up`'s images (`bitstack_ensure_image`, tagged by
+    resolved version) -- but deliberately **not** part of `bitstack up`
+    itself, so it only starts on this explicit command, never as a side
+    effect of any other one. Requires the main stack already running
+    (`bitstack up` first) -- lightningd reaches bitcoind over
+    `bitcoind:8332` RPC and the shared `~/.bitcoin/.cookie` (read-only
+    bind mount, same pattern as electrs). Its own node data (HSM seed,
+    channel state) lives in `~/.bitstack/clightning`, a host bind mount
+    like `~/.bitcoin`/`~/.bitstack/electrs-db` -- stable across
+    `bitstack clightning down`/`restart`. Subcommands: `down` (stop just
+    this stack; bitcoind/electrs/tor untouched), `restart`, `logs
+    [-f|--follow]`, and `cli [args...]` (passthrough to `lightning-cli`
+    inside the container, same forwarding/no-`help`-interception pattern
+    as `bitstack bitcoin-cli`).
+
 Terminal help: `bitstack help`, `bitstack <command> help`, or
 `bitstack help <command>` -- see `docs/help/bitstack*.txt`.
 
@@ -146,10 +198,15 @@ sourced by both entry points.
 Per-app files -- the Dockerfiles, their config/entrypoint inputs, and the
 Sparrow seed config -- live under [app_config/](../app_config/):
 `bitcoind.Dockerfile`, `electrs.Dockerfile`, `tor.Dockerfile`,
-`tor-entrypoint.sh`, `torrc`, `bitcoin.conf`, `sparrow-config.json`.
-`btc-stack.yml` (multi-service orchestration, not one app) stays at the
-repo root. `bitstack_require_siblings` (in `scripts/bitstack-common.sh`)
-checks all of these are present before `bitstack up`/`setup.sh` proceed.
+`tor-entrypoint.sh`, `torrc`, `bitcoin.conf`, `sparrow-config.json`,
+`clightning.Dockerfile`. `btc-stack.yml` and `cln-stack.yml`
+(multi-service orchestration, not one app each) stay at the repo root.
+`bitstack_require_siblings` (in `scripts/bitstack-common.sh`) takes a
+sibling-list array name -- `BITSTACK_SIBLINGS` (default) for the main
+stack's files, checked before `bitstack up`/`setup.sh` proceed, and the
+separate `BITSTACK_CLN_SIBLINGS` (`clightning.Dockerfile`, `cln-stack.yml`)
+checked only before `bitstack clightning` deploys -- so the main stack's
+precondition never depends on files it doesn't use.
 
 ## Tor hidden service
 

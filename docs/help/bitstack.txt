@@ -17,6 +17,8 @@ Commands:
   electrs             tail electrs' logs, rotate the onion address, or set a specific private key
   get-onion           print the onion address publishing electrs' Electrum RPC
   sparrow             install (first run) and launch Sparrow (local if co-resident, else onion)
+  bisq                install (first run) and launch Bisq; no electrs dependency
+  clightning          deploy a Core Lightning node against the local bitcoind (not part of 'up')
 
 Use 'bitstack <command> help' for detailed help on any command.
 Use 'bitstack help <command>' as an equivalent form.
@@ -28,10 +30,12 @@ Global Options (valid anywhere on the command line):
   --log-id=ID         Mirror output to ~/.agentstack/logs/bitstack-<ID>.log
 
 First-time setup (docker, docker group membership): ./setup.sh --
-'bitstack sparrow' installs the Sparrow wallet itself, on its own first run.
+'bitstack sparrow' and 'bitstack bisq' each install their own wallet/app on
+their own first run.
 
 See also: docs/help/bitstack-up.txt, docs/help/bitstack-down.txt,
 docs/help/bitstack-restart.txt, docs/help/bitstack-reset.txt,
 docs/help/bitstack-bitcoin-cli.txt, docs/help/bitstack-bitcoind.txt,
 docs/help/bitstack-electrs.txt, docs/help/bitstack-get-onion.txt,
-docs/help/bitstack-sparrow.txt
+docs/help/bitstack-sparrow.txt, docs/help/bitstack-bisq.txt,
+docs/help/bitstack-clightning.txt

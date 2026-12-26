@@ -1,0 +1,36 @@
+# Deployed only by 'bitstack clightning' -- never by 'bitstack up'. Joins
+# the overlay network the main 'bitstack' stack already created (external:
+# true), so it requires that stack to be up first, but is its own separate
+# swarm stack: 'bitstack clightning down' tears this down without touching
+# bitcoind/electrs/tor.
+#
+# Interpolated at deploy time from the environment:
+#   CLIGHTNING_VERSION  CLIGHTNING_DIR  BITCOIN_DIR  BTC_NETWORK_NAME
+services:
+  lightningd:
+    image: local/clightning:${CLIGHTNING_VERSION}
+    command:
+      - --network=bitcoin
+      - --bitcoin-datadir=${BITCOIN_DIR}
+      - --bitcoin-rpcconnect=bitcoind
+      - --bitcoin-rpcport=8332
+      - --lightning-dir=${CLIGHTNING_DIR}
+      - --alias=bitstack
+    volumes:
+      - ${BITCOIN_DIR}:${BITCOIN_DIR}:ro   # read the .cookie only
+      - ${CLIGHTNING_DIR}:${CLIGHTNING_DIR}
+    ports:
+      - target: 9735
+        published: 9735
+        protocol: tcp
+        mode: host
+    networks: [btc]
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+
+networks:
+  btc:
+    external: true
+    name: ${BTC_NETWORK_NAME}

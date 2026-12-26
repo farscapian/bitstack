@@ -55,6 +55,8 @@ help_bitcoind() { cat_help bitstack-bitcoind.txt; }
 help_electrs() { cat_help bitstack-electrs.txt; }
 help_get_onion() { cat_help bitstack-get-onion.txt; }
 help_sparrow() { cat_help bitstack-sparrow.txt; }
+help_bisq()    { cat_help bitstack-bisq.txt; }
+help_clightning() { cat_help bitstack-clightning.txt; }
 
 bitstack_help_topic() {
   case "${1:-}" in
@@ -68,6 +70,8 @@ bitstack_help_topic() {
     electrs) help_electrs ;;
     get-onion) help_get_onion ;;
     sparrow) help_sparrow ;;
+    bisq)  help_bisq ;;
+    clightning) help_clightning ;;
     *) err "bitstack: unknown help topic: ${1} (try: bitstack help)" ;;
   esac
 }
@@ -92,22 +96,24 @@ cmd_up() {
   electrs_version="$(bitstack_latest_tag romanz/electrs "${BITSTACK_ELECTRS_FALLBACK}")"
   tor_version="${BITSTACK_TOR_IMAGE_VERSION}"
 
+  # --pull: build on the current base image, not a stale local copy.
   bitstack_ensure_image "local/bitcoind:${bitcoin_version}" \
-    docker build \
+    docker build --pull \
       --build-arg BITCOIN_VERSION="${bitcoin_version}" \
       --build-arg UID="${node_uid}" --build-arg GID="${node_gid}" \
       -t "local/bitcoind:${bitcoin_version}" \
       -f "${SCRIPT_DIR}/app_config/bitcoind.Dockerfile" "${SCRIPT_DIR}/app_config"
 
   bitstack_ensure_image "local/electrs:${electrs_version}" \
-    docker build \
+    docker build --pull \
       --build-arg ELECTRS_VERSION="${electrs_version}" \
       --build-arg UID="${node_uid}" --build-arg GID="${node_gid}" \
       -t "local/electrs:${electrs_version}" \
       -f "${SCRIPT_DIR}/app_config/electrs.Dockerfile" "${SCRIPT_DIR}/app_config"
 
   bitstack_ensure_image "local/tor:${tor_version}" \
-    docker build \
+    docker build --pull \
+      --build-arg TOR_IMAGE_VERSION="${tor_version}" \
       -t "local/tor:${tor_version}" \
       -f "${SCRIPT_DIR}/app_config/tor.Dockerfile" "${SCRIPT_DIR}/app_config"
 
@@ -588,9 +594,9 @@ bitstack_write_sparrow_theme() {
 # release tarball via craigraw's GPG signature over the release manifest and
 # the manifest's SHA256 hash, then wires up a desktop launcher and a
 # ~/.sparrow/config (won't overwrite one that already exists). Idempotent:
-# skips entirely once .../bin/Sparrow is already present.
+# skips when the latest release is already installed (bitstack_app_current).
 bitstack_ensure_sparrow_installed() {
-  [[ -x "${BITSTACK_SPARROW_DIR}/bin/Sparrow" ]] && return 0
+  bitstack_app_current "${BITSTACK_SPARROW_DIR}/bin/Sparrow" sparrowwallet/sparrow && return 0
 
   bitstack_require_siblings "${SCRIPT_DIR}"
   command -v jq >/dev/null 2>&1 || err "jq is required to configure Sparrow -- run ./setup.sh first."
@@ -624,6 +630,7 @@ bitstack_ensure_sparrow_installed() {
   sha256sum --ignore-missing -c "${manifest}"
 
   tar -xzf "${tarball}"        # extracts a capitalized 'Sparrow' dir
+  printf '%s\n' "${sparrow_version}" > Sparrow/.bitstack-version
   sudo rm -rf "${BITSTACK_SPARROW_DIR}"
   sudo mv Sparrow "${BITSTACK_SPARROW_DIR}"
   sudo chown -R "${node_uid}:${node_gid}" "${BITSTACK_SPARROW_DIR}"
@@ -706,6 +713,244 @@ cmd_sparrow() {
   exec "${BITSTACK_SPARROW_DIR}/bin/Sparrow"
 }
 
+# Idempotently ensures the deployed bitcoin.conf carries the one setting
+# Bisq's SPV wallet needs beyond what electrs already requires (server=1,
+# listen=1, prune=0 are already in app_config/bitcoin.conf, and satisfy
+# both apps). peerbloomfilters=1 is Bitcoin Core's own default already, but
+# pinned here explicitly -- both so a node deployed before this setting
+# existed still gets it, and so a future Core default change can't silently
+# break Bisq. No-op if bitcoin.conf hasn't been deployed yet: nothing to
+# patch, 'bitstack up' lays down the (already-updated) template itself on
+# its first run.
+bitstack_ensure_bitcoin_conf_bisq() {
+  local conf="${BITSTACK_BITCOIN_DIR}/bitcoin.conf"
+  if [[ ! -f "${conf}" ]]; then
+    info "No deployed bitcoin.conf yet -- run 'bitstack up' first for a local node Bisq/electrs can both use."
+    return 0
+  fi
+  grep -qE '^peerbloomfilters=1[[:space:]]*$' "${conf}" && return 0
+
+  info "Enabling peerbloomfilters in ${conf} (required by Bisq's SPV wallet)"
+  printf '\n# required by Bisq (SPV wallet bloom filtering)\npeerbloomfilters=1\n' >> "${conf}"
+
+  if bitstack_stack_exists; then
+    warn "bitcoind is running with the old config -- run 'bitstack restart' to apply peerbloomfilters=1."
+  fi
+}
+
+# Installs Bisq (host GUI app) into BITSTACK_BISQ_DIR, verifying the .deb
+# release asset against its detached GPG signature (Bisq ships one .asc per
+# binary, not a signed manifest like Sparrow's) using the signing key fetched
+# from bisq.network -- independent of GitHub, same reasoning as Sparrow's
+# keybase.io fetch. Idempotent: skips when the latest release is already
+# installed (bitstack_app_current). The .deb's own bundled desktop file already has correct absolute
+# Exec/Icon paths for BITSTACK_BISQ_DIR (it was built assuming /opt/bisq),
+# so it's copied as-is rather than authored by hand like Sparrow's.
+bitstack_ensure_bisq_installed() {
+  bitstack_app_current "${BITSTACK_BISQ_DIR}/bin/Bisq" bisq-network/bisq && return 0
+
+  local node_uid node_gid
+  node_uid="$(id -u "${BITSTACK_NODE_USER}")"
+  node_gid="$(id -g "${BITSTACK_NODE_USER}")"
+
+  local bisq_tag bisq_version
+  bisq_tag="$(bitstack_latest_tag bisq-network/bisq "${BITSTACK_BISQ_FALLBACK}")"
+  bisq_version="${bisq_tag#v}"
+  info "Installing Bisq ${bisq_version}"
+
+  local tmp
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '${tmp}'" RETURN
+  cd "${tmp}"
+
+  local deb="Bisq-64bit-${bisq_version}.deb"
+  local base="https://github.com/bisq-network/bisq/releases/download/${bisq_tag}"
+  curl -fsSLO "${base}/${deb}"
+  curl -fsSLO "${base}/${deb}.asc"
+
+  curl -fsSL "${BITSTACK_BISQ_SIGNING_KEY_URL}" | gpg --import
+  gpg --verify "${deb}.asc" "${deb}"
+
+  mkdir extracted
+  dpkg -x "${deb}" extracted
+  printf '%s\n' "${bisq_tag}" > extracted/opt/bisq/.bitstack-version
+  sudo rm -rf "${BITSTACK_BISQ_DIR}"
+  sudo mv extracted/opt/bisq "${BITSTACK_BISQ_DIR}"
+  sudo chown -R "${node_uid}:${node_gid}" "${BITSTACK_BISQ_DIR}"
+
+  mkdir -p "${BITSTACK_NODE_HOME}/.local/share/applications"
+  install -o "${node_uid}" -g "${node_gid}" -m 0644 \
+    "${BITSTACK_BISQ_DIR}/lib/bisq-Bisq.desktop" \
+    "${BITSTACK_NODE_HOME}/.local/share/applications/bisq.desktop"
+
+  ok "Bisq ${bisq_version} installed."
+}
+
+# Installs Bisq on first run, ensures the shared bitcoin.conf is compatible
+# with it (see bitstack_ensure_bitcoin_conf_bisq), then launches it. Unlike
+# 'bitstack sparrow', this does NOT require the stack to be up -- Bisq talks
+# to bitcoind directly over the P2P port (8333, already published to the
+# host by btc-stack.yml) for its own SPV wallet, and runs its own trading
+# network over its own bundled Tor client, so it has no dependency on
+# electrs at all. 'bitstack sparrow' still requires electrs running first;
+# that requirement is unchanged and unrelated to this command.
+cmd_bisq() {
+  help_requested "${1:-}" && { help_bisq; return 0; }
+  (( $# == 0 )) || err "bitstack bisq: unexpected argument: $1 (see: bitstack bisq help)"
+
+  bitstack_require_node_user
+  bitstack_ensure_bitcoin_conf_bisq
+  bitstack_ensure_bisq_installed
+
+  info "Launching Bisq"
+  exec "${BITSTACK_BISQ_DIR}/bin/Bisq"
+}
+
+# Builds the local/clightning image (skipped once its resolved-version tag
+# already exists locally, like 'bitstack up's images), prepares
+# BITSTACK_CLIGHTNING_DIR, and deploys cln-stack.yml as its own separate
+# swarm stack (BITSTACK_CLN_STACK_NAME) joining the main stack's overlay
+# network. This is the only place lightningd starts -- never a side effect
+# of 'bitstack up' -- and requires the main stack already running, since
+# lightningd talks to bitcoind over that network.
+cmd_clightning_deploy() {
+  bitstack_require_node_user
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_CLN_SIBLINGS
+
+  bitstack_stack_exists \
+    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first (clightning needs a local bitcoind to talk to)."
+
+  local node_uid node_gid
+  node_uid="$(id -u "${BITSTACK_NODE_USER}")"
+  node_gid="$(id -g "${BITSTACK_NODE_USER}")"
+
+  local clightning_tag clightning_version bitcoind_image
+  bitcoind_image="$(bitstack_bitcoind_image)"
+  clightning_tag="$(bitstack_latest_tag ElementsProject/lightning "${BITSTACK_CLIGHTNING_FALLBACK}")"
+  clightning_version="${clightning_tag#v}"
+
+  bitstack_ensure_image "local/clightning:${clightning_version}" \
+    docker build \
+      --build-arg CLIGHTNING_VERSION="${clightning_tag}" \
+      --build-arg BITCOIND_IMAGE="${bitcoind_image}" \
+      --build-arg UID="${node_uid}" --build-arg GID="${node_gid}" \
+      -t "local/clightning:${clightning_version}" \
+      -f "${SCRIPT_DIR}/app_config/clightning.Dockerfile" "${SCRIPT_DIR}/app_config"
+
+  info "Preparing ${BITSTACK_CLIGHTNING_DIR}"
+  mkdir -p "${BITSTACK_CLIGHTNING_DIR}"
+  chown "${node_uid}:${node_gid}" "${BITSTACK_CLIGHTNING_DIR}"
+
+  info "Deploying stack '${BITSTACK_CLN_STACK_NAME}' (lightningd ${clightning_version})"
+  CLIGHTNING_VERSION="${clightning_version}" \
+    CLIGHTNING_DIR="${BITSTACK_CLIGHTNING_DIR}" \
+    BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
+    BTC_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc" \
+    docker stack deploy --resolve-image never \
+    -c "${SCRIPT_DIR}/cln-stack.yml" "${BITSTACK_CLN_STACK_NAME}"
+
+  ok "Stack '${BITSTACK_CLN_STACK_NAME}' deployed."
+
+  info "Waiting for lightningd's RPC to come up (first run generates its HSM seed; can take a bit)"
+  local container node_id=""
+  if container="$(bitstack_wait_clightning_rpc 60)"; then
+    if command -v jq >/dev/null 2>&1; then
+      node_id="$(docker exec "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo 2>/dev/null | jq -r '.id' 2>/dev/null)"
+    fi
+    cat <<INFO
+
+Stack:  docker stack services ${BITSTACK_CLN_STACK_NAME}
+Logs:   bitstack clightning logs -f
+CLI:    bitstack clightning cli <command> [args...]
+Node:   ${node_id:-unknown}@<this host>:9735
+
+INFO
+  else
+    warn "lightningd RPC not ready yet -- check: docker service logs -f ${BITSTACK_CLN_STACK_NAME}_lightningd"
+  fi
+}
+
+# Shared by cmd_clightning_down and cmd_clightning_restart. Idempotent: fine
+# to call with no clightning stack up.
+bitstack_clightning_do_down() {
+  if ! bitstack_cln_stack_exists; then
+    info "Stack '${BITSTACK_CLN_STACK_NAME}' is not running."
+    return 0
+  fi
+  info "Stopping stack '${BITSTACK_CLN_STACK_NAME}'"
+  docker stack rm "${BITSTACK_CLN_STACK_NAME}"
+  bitstack_wait_cln_stack_gone 120 \
+    || warn "Timed out waiting for '${BITSTACK_CLN_STACK_NAME}' services to fully terminate; check: docker service ls"
+}
+
+cmd_clightning_down() {
+  help_requested "${1:-}" && { help_clightning; return 0; }
+  (( $# == 0 )) || err "bitstack clightning down: unexpected argument: $1 (see: bitstack clightning help)"
+
+  bitstack_require_node_user
+  bitstack_clightning_do_down
+  ok "Stack '${BITSTACK_CLN_STACK_NAME}' stopped. Node data under ${BITSTACK_CLIGHTNING_DIR} was left in place."
+}
+
+cmd_clightning_restart() {
+  help_requested "${1:-}" && { help_clightning; return 0; }
+  (( $# == 0 )) || err "bitstack clightning restart: unexpected argument: $1 (see: bitstack clightning help)"
+
+  cmd_clightning_down
+  cmd_clightning_deploy
+}
+
+cmd_clightning_logs() {
+  local follow=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      help|-h|--help) help_clightning; return 0 ;;
+      -f|--follow) follow=1; shift ;;
+      *) err "bitstack clightning logs: unexpected argument: $1 (see: bitstack clightning help)" ;;
+    esac
+  done
+
+  bitstack_require_node_user
+  bitstack_cln_stack_exists || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
+  if (( follow )); then
+    docker service logs -f "${BITSTACK_CLN_STACK_NAME}_lightningd"
+  else
+    docker service logs "${BITSTACK_CLN_STACK_NAME}_lightningd"
+  fi
+}
+
+# Passthrough wrapper: forwards every argument verbatim to lightning-cli
+# inside the running lightningd container, same reasoning as
+# cmd_bitcoin_cli (no 'help' interception -- lightning-cli has its own help
+# command). Unlike cmd_bitcoin_cli, output isn't captured/reformatted --
+# lightning-cli already prints pretty-printed JSON by default -- so this
+# streams straight through and relies on 'set -e' to propagate a nonzero
+# lightning-cli exit code as bitstack's own exit code.
+cmd_clightning_cli() {
+  bitstack_require_node_user
+  bitstack_cln_stack_exists || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
+
+  local container
+  container="$(bitstack_clightning_container)"
+  [[ -n "$container" ]] \
+    || err "lightningd container not found (stack up but service not ready?) -- check: docker service ps ${BITSTACK_CLN_STACK_NAME}_lightningd"
+
+  docker exec -i "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" "$@"
+}
+
+cmd_clightning() {
+  case "${1:-}" in
+    "")    cmd_clightning_deploy ;;
+    help|-h|--help) help_clightning ;;
+    down)    shift; cmd_clightning_down "$@" ;;
+    restart) shift; cmd_clightning_restart "$@" ;;
+    logs)    shift; cmd_clightning_logs "$@" ;;
+    cli)     shift; cmd_clightning_cli "$@" ;;
+    *) err "bitstack clightning: unknown subcommand: $1 (see: bitstack clightning help)" ;;
+  esac
+}
+
 main() {
   local argv=()
   _as_cli_parse_global_flags argv "$@"
@@ -740,6 +985,8 @@ main() {
     electrs) shift; cmd_electrs "$@" ;;
     get-onion) shift; cmd_get_onion "$@" ;;
     sparrow) shift; cmd_sparrow "$@" ;;
+    bisq)  shift; cmd_bisq "$@" ;;
+    clightning) shift; cmd_clightning "$@" ;;
     *) err "Unknown command: ${cmd}. Try 'bitstack help'" ;;
   esac
 }

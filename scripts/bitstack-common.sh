@@ -17,8 +17,19 @@ BITSTACK_BITCOIN_DIR="${BITSTACK_NODE_HOME}/.bitcoin"      # bind-mounted into c
 BITSTACK_DATA_DIR="${BITSTACK_NODE_HOME}/.bitstack"
 BITSTACK_ELECTRS_DB_DIR="${BITSTACK_DATA_DIR}/electrs-db"
 BITSTACK_ONION_DIR="${BITSTACK_DATA_DIR}/onion"
+BITSTACK_CLIGHTNING_DIR="${BITSTACK_DATA_DIR}/clightning"     # bind-mounted into the lightningd container
 BITSTACK_STACK_NAME="bitstack"
+# 'bitstack clightning' deploys its own separate swarm stack (see
+# cln-stack.yml) -- not part of BITSTACK_STACK_NAME -- so it starts only on
+# that explicit command and 'bitstack clightning down' never touches
+# bitcoind/electrs/tor.
+BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
+BITSTACK_BISQ_DIR="/opt/bisq"
+# Canonical, independent-of-GitHub source for Bisq's release-signing public
+# key (same reasoning as Sparrow's keybase.io fetch: verify against a key
+# fetched somewhere other than the artifact host itself).
+BITSTACK_BISQ_SIGNING_KEY_URL="https://bisq.network/pubkey/E222AA02.asc"
 # Last-known onion hostname 'bitstack up'/'bitstack get-onion' queried
 # from the running tor service. Lets 'bitstack sparrow' resolve an onion
 # address on a client host that does not run the stack itself (copy this
@@ -26,16 +37,24 @@ BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_ONION_FILE="${BITSTACK_ROOT}/.bitstack-onion"
 
 # fallbacks used if the GitHub API is unreachable
-BITSTACK_BITCOIN_FALLBACK="31.1"
-BITSTACK_ELECTRS_FALLBACK="v0.11.1"
-BITSTACK_SPARROW_FALLBACK="2.5.3"
+BITSTACK_BITCOIN_FALLBACK="32.1"
+BITSTACK_ELECTRS_FALLBACK="v0.12.1"
+BITSTACK_SPARROW_FALLBACK="2.5.7"
+BITSTACK_BISQ_FALLBACK="v1.10.13"
+BITSTACK_CLIGHTNING_FALLBACK="v26.12.1"
 
 # local/tor has no upstream release to track (tor.Dockerfile just installs the
 # distro tor package) -- bump this by hand whenever tor.Dockerfile, torrc, or
-# tor-entrypoint.sh change in a way that should invalidate the cached image.
-BITSTACK_TOR_IMAGE_VERSION="2"
+# tor-entrypoint.sh change in a way that should invalidate the cached image,
+# or to pick up a newer distro tor (it is passed as a build arg, so a bump
+# also invalidates docker's cached apt layer).
+BITSTACK_TOR_IMAGE_VERSION="3"
 
 BITSTACK_SIBLINGS=(app_config/bitcoind.Dockerfile app_config/electrs.Dockerfile app_config/tor.Dockerfile app_config/torrc app_config/tor-entrypoint.sh btc-stack.yml app_config/bitcoin.conf app_config/sparrow-config.json)
+# Checked only by 'bitstack clightning', not 'bitstack up' -- this stack has
+# its own opt-in siblings list so the main stack's precondition never
+# depends on files it doesn't use.
+BITSTACK_CLN_SIBLINGS=(app_config/clightning.Dockerfile cln-stack.yml)
 
 # Fail unless invoked as BITSTACK_NODE_USER (setup.sh still needs sudo for
 # apt; docker itself is run bare, see bitstack_require_docker_group), but
@@ -64,9 +83,13 @@ bitstack_require_docker_group() {
   }
 }
 
+# $2 names the array of relative paths to check (default: BITSTACK_SIBLINGS)
+# -- e.g. BITSTACK_CLN_SIBLINGS for 'bitstack clightning', which must not be
+# required by 'bitstack up'.
 bitstack_require_siblings() {
-  local dir="$1" f missing=()
-  for f in "${BITSTACK_SIBLINGS[@]}"; do
+  local dir="$1" arr_name="${2:-BITSTACK_SIBLINGS}" f missing=()
+  local -n arr_ref="${arr_name}"
+  for f in "${arr_ref[@]}"; do
     [[ -f "${dir}/${f}" ]] || missing+=("$f")
   done
   ((${#missing[@]} == 0)) || {
@@ -104,14 +127,55 @@ bitstack_ensure_image() {
   "$@"
 }
 
+# Image the deployed bitcoind service runs (e.g. local/bitcoind:32.1).
+bitstack_bitcoind_image() {
+  docker service inspect "${BITSTACK_STACK_NAME}_bitcoind" \
+    --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'
+}
+
+# True if the host GUI app with launcher $1 needs no install or update from
+# GitHub repo $2. The installed version is recorded in .bitstack-version
+# beside bin/; an install without that file counts as outdated. An existing
+# install is left alone when GitHub is unreachable or the app is running.
+bitstack_app_current() {
+  local exe="$1" repo="$2" latest installed="" version_file
+  [[ -x "${exe}" ]] || return 1
+  latest="$(bitstack_latest_tag "${repo}" "")"
+  [[ -n "${latest}" ]] || return 0
+  version_file="$(dirname "$(dirname "${exe}")")/.bitstack-version"
+  if [[ -f "${version_file}" ]]; then installed="$(<"${version_file}")"; fi
+  # current if the installed version sorts the same as or after the latest
+  if [[ -n "${installed}" ]] \
+      && [[ "$(printf '%s\n' "${installed}" "${latest}" | sort -V | tail -n1)" == "${installed}" ]]; then
+    return 0
+  fi
+  if pgrep -f "^${exe}" >/dev/null; then
+    warn "$(basename "${exe}") ${latest} is available -- close the app and re-run this command to update."
+    return 0
+  fi
+  return 1
+}
+
 bitstack_stack_exists() {
   docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_STACK_NAME}"
+}
+
+bitstack_cln_stack_exists() {
+  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_CLN_STACK_NAME}"
 }
 
 # Container ID of the running bitcoind swarm task, or empty if none.
 bitstack_bitcoind_container() {
   docker ps \
     --filter "label=com.docker.swarm.service.name=${BITSTACK_STACK_NAME}_bitcoind" \
+    --filter "status=running" \
+    --format '{{.ID}}' | head -n1
+}
+
+# Container ID of the running lightningd swarm task, or empty if none.
+bitstack_clightning_container() {
+  docker ps \
+    --filter "label=com.docker.swarm.service.name=${BITSTACK_CLN_STACK_NAME}_lightningd" \
     --filter "status=running" \
     --format '{{.ID}}' | head -n1
 }
@@ -149,6 +213,25 @@ bitstack_wait_onion_hostname() {
   done
 }
 
+# Poll for lightningd's RPC (via lightning-cli inside its container) to
+# respond, and print that container's ID on success -- first run generates
+# the node's HSM seed and derives its id, which can take a few seconds
+# after the container itself starts.
+bitstack_wait_clightning_rpc() {
+  local timeout="${1:-60}" waited=0 container
+  while true; do
+    container="$(bitstack_clightning_container)"
+    if [[ -n "$container" ]] \
+        && docker exec "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo >/dev/null 2>&1; then
+      printf '%s' "$container"
+      return 0
+    fi
+    ((waited >= timeout)) && return 1
+    sleep 2
+    ((waited += 2))
+  done
+}
+
 # Resolve the onion hostname for a remote Sparrow connection: prefer a live
 # query against a running tor service, falling back to the address
 # 'bitstack up'/'bitstack get-onion' last cached to BITSTACK_ONION_FILE
@@ -177,6 +260,22 @@ bitstack_wait_stack_gone() {
   local timeout="${1:-120}" waited=0
   while docker service ls \
       --filter "label=com.docker.stack.namespace=${BITSTACK_STACK_NAME}" \
+      --format '{{.Name}}' 2>/dev/null | grep -q .; do
+    ((waited >= timeout)) && return 1
+    sleep 2
+    ((waited += 2))
+  done
+  return 0
+}
+
+# Same as bitstack_wait_stack_gone, for the separate 'bitstack clightning'
+# stack namespace. No network-teardown counterpart is needed here -- unlike
+# the main stack, cln-stack.yml joins the btc network as external rather
+# than owning it, so tearing this stack down never deletes a network.
+bitstack_wait_cln_stack_gone() {
+  local timeout="${1:-120}" waited=0
+  while docker service ls \
+      --filter "label=com.docker.stack.namespace=${BITSTACK_CLN_STACK_NAME}" \
       --format '{{.Name}}' 2>/dev/null | grep -q .; do
     ((waited >= timeout)) && return 1
     sleep 2

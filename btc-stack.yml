@@ -4,7 +4,17 @@
 services:
   bitcoind:
     image: local/bitcoind:${BITCOIN_VERSION}
-    command: ["-datadir=${BITCOIN_DIR}"]
+    # Set here, not in bitcoin.conf, because 'bitstack up' never overwrites an
+    # already-deployed bitcoin.conf:
+    #   rest: electrs 0.12+ indexes over the REST API (same port as RPC, 8332,
+    #     not published to the host)
+    #   rpcmaxconnections: electrs keeps up to one idle connection per CPU
+    #     thread; at Core 32's default limit of 16 that blocks every other RPC
+    #     client for 30s at a time (bitcoin/bitcoin#36960)
+    command:
+      - -datadir=${BITCOIN_DIR}
+      - -rest=1
+      - -rpcmaxconnections=128
     volumes:
       - ${BITCOIN_DIR}:${BITCOIN_DIR}
     ports:
@@ -24,13 +34,20 @@ services:
       - --network=bitcoin
       - --daemon-dir=${BITCOIN_DIR}
       - --daemon-rpc-addr=bitcoind:8332
-      - --daemon-p2p-addr=bitcoind:8333
       - --electrum-rpc-addr=0.0.0.0:50001
-      - --db-dir=/var/lib/electrs
+      # own subdirectory: 0.12+ uses a different index format from the one
+      # 0.11 and older left in /var/lib/electrs/bitcoin
+      - --db-dir=/var/lib/electrs/bindex
       - --log-filters=INFO
     volumes:
       - ${BITCOIN_DIR}:${BITCOIN_DIR}:ro   # read the .cookie only
       - ${ELECTRS_DB_DIR}:/var/lib/electrs
+    # 0.12's first compaction opens about 1000 files at once, more than the
+    # usual soft limit of 1024 allows for (romanz/electrs#1372)
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - target: 50001
         published: 50001

@@ -1,0 +1,47 @@
+bitstack bisq -- install (if needed) and launch Bisq, a decentralized P2P
+bitcoin exchange
+
+Usage:
+  bitstack bisq
+
+What it does:
+  On first run, downloads the Bisq .deb release from GitHub and verifies it
+  against its detached GPG signature (Bisq signs each binary individually,
+  not a signed manifest like Sparrow's), using the signing key fetched from
+  bisq.network -- independent of GitHub, so a compromised release can't also
+  ship a compromised key alongside it. The verified .deb is extracted (not
+  installed via dpkg/apt -- no system package registration, same
+  self-contained-under-/opt approach as 'bitstack sparrow') into /opt/bisq,
+  and a desktop launcher is installed from the .deb's own bundled entry.
+  Later runs update Bisq first if a newer release exists (skipped while Bisq
+  is running or GitHub is unreachable).
+
+  Before launching, ensures the shared bitcoin.conf (the same file
+  bitcoind and electrs both use) is configured for Bisq's SPV wallet:
+  server=1, listen=1, and prune=0 are already required by electrs and are
+  in app_config/bitcoin.conf from 'bitstack up'; the one Bisq-specific
+  addition, peerbloomfilters=1, is appended automatically if a
+  previously-deployed bitcoin.conf predates it (a fresh deploy already has
+  it in the template). If bitcoind is currently running with the old
+  config, this prints a reminder to run 'bitstack restart'. If no
+  bitcoin.conf has been deployed at all yet, this is skipped with a note to
+  run 'bitstack up' first -- Bisq can still run without a local node (it
+  falls back to its own peer network), but won't use one that doesn't
+  exist yet.
+
+  Unlike 'bitstack sparrow', this command does NOT require the stack to be
+  up, and has no dependency on electrs at all: Bisq talks to bitcoind
+  directly over the Bitcoin P2P port (8333, already published to the host
+  by btc-stack.yml) for its own SPV wallet, and runs its own trading
+  network over its own bundled Tor client -- entirely independent of the
+  electrs/Tor hidden-service setup 'bitstack sparrow' depends on. That
+  said, electrs (and the rest of the stack) is safe to leave running at
+  the same time; the two apps don't conflict, they just don't need each
+  other. ('bitstack sparrow' itself still requires electrs running first --
+  that requirement is unchanged by this command.)
+
+Help:
+  bitstack bisq help
+  bitstack help bisq
+
+See also: docs/help/bitstack-up.txt, docs/help/bitstack-sparrow.txt
