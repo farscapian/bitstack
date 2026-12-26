@@ -46,7 +46,8 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     directories, bind-mounted into the containers -- not docker volumes --
     so they're as visible/backupable as `~/.bitcoin` is) and deploys the
     stack (idempotent). Also waits for the `tor` service to publish its
-    hidden service and prints the onion address.
+    hidden service and caches the onion address, but does not print it (it
+    is sensitive); use `bitstack electrs show`.
     electrs 0.12+ needs Bitcoin Core 31+ with the REST API on; `btc-stack.yml`
     passes that and a higher `-rpcmaxconnections` as bitcoind arguments, so
     they apply whatever `~/.bitcoin/bitcoin.conf` says. The electrs index
@@ -80,7 +81,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     `bitstack help electrs`.
   - `bitstack electrs logs [-f|--follow]` -- same as `bitstack bitcoind
     logs`, for the `electrs` service.
-  - `bitstack get-onion` -- print the onion address publishing electrs'
+  - `bitstack electrs show` -- print the onion address publishing electrs'
     Electrum RPC port (50001), querying the running `tor` service and
     caching it to `.bitstack-onion` (gitignored, machine-local) for
     `bitstack sparrow` to read later, including from a host that does not
@@ -88,7 +89,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
   - `bitstack electrs rotate [-f|--force]` -- scale the `tor` service to 0,
     wipe `~/.bitstack/onion`, scale it back to 1 so Tor generates a
     brand-new v3 address, then cache the new address like `bitstack
-    up`/`bitstack get-onion` do. Irreversible (the old address stops
+    up`/`bitstack electrs show` do. Irreversible (the old address stops
     resolving once its key is gone); prompts for confirmation unless
     `-f`/`--force`.
   - `bitstack electrs set key <private_key>` -- same stop/wipe/restart

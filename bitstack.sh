@@ -53,7 +53,6 @@ help_reset()  { cat_help bitstack-reset.txt; }
 help_bitcoin_cli() { cat_help bitstack-bitcoin-cli.txt; }
 help_bitcoind() { cat_help bitstack-bitcoind.txt; }
 help_electrs() { cat_help bitstack-electrs.txt; }
-help_get_onion() { cat_help bitstack-get-onion.txt; }
 help_sparrow() { cat_help bitstack-sparrow.txt; }
 help_bisq()    { cat_help bitstack-bisq.txt; }
 help_clightning() { cat_help bitstack-clightning.txt; }
@@ -68,7 +67,6 @@ bitstack_help_topic() {
     bitcoin-cli) help_bitcoin_cli ;;
     bitcoind) help_bitcoind ;;
     electrs) help_electrs ;;
-    get-onion) help_get_onion ;;
     sparrow) help_sparrow ;;
     bisq)  help_bisq ;;
     clightning) help_clightning ;;
@@ -149,13 +147,15 @@ cmd_up() {
   ok "Stack '${BITSTACK_STACK_NAME}' deployed."
 
   info "Waiting for the Tor hidden service to publish (first run generates a key; can take up to a minute)"
+  # The onion address is sensitive: cache it for 'bitstack sparrow', but never
+  # print it here -- 'bitstack electrs show' is the explicit way to see it.
   local onion_host="" onion_line
   if onion_host="$(bitstack_wait_onion_hostname 60)"; then
     printf '%s\n' "${onion_host}" > "${BITSTACK_ONION_FILE}"
-    onion_line="tcp://${onion_host}:50001"
+    onion_line="published -- run 'bitstack electrs show' to print the address"
   else
     warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_STACK_NAME}_tor"
-    onion_line="pending -- run 'bitstack get-onion' once the tor service is up"
+    onion_line="pending -- run 'bitstack electrs show' once the tor service is up"
   fi
 
   cat <<INFO
@@ -416,7 +416,7 @@ bitstack_electrs_write_key() {
 # else has ~/.bitstack/onion open), runs $1 (a bitstack_electrs_*
 # mutator, plus any further args) against it, then scales tor back to 1
 # and waits for the (new) onion address, caching it to BITSTACK_ONION_FILE
-# like 'bitstack up'/'bitstack get-onion' do. Shared by 'bitstack electrs
+# like 'bitstack up'/'bitstack electrs show' do. Shared by 'bitstack electrs
 # rotate' and 'bitstack electrs set key'. Callers must have already run
 # bitstack_electrs_require_stack.
 bitstack_electrs_rekey() {
@@ -494,23 +494,14 @@ cmd_electrs_logs() {
   bitstack_service_logs electrs "${follow}"
 }
 
-cmd_electrs() {
-  case "${1:-}" in
-    ""|help|-h|--help) help_electrs; return 0 ;;
-    rotate) shift; cmd_electrs_rotate "$@" ;;
-    set)    shift; cmd_electrs_set "$@" ;;
-    logs)   shift; cmd_electrs_logs "$@" ;;
-    *) err "bitstack electrs: unknown subcommand: $1 (see: bitstack electrs help)" ;;
-  esac
-}
-
 # Shows the Tor onion address publishing electrs' Electrum RPC port,
 # querying the running tor service and caching the result to
 # BITSTACK_ONION_FILE for 'bitstack sparrow' to use later (including from a
-# host that does not run the stack itself -- copy that file there).
-cmd_get_onion() {
-  help_requested "${1:-}" && { help_get_onion; return 0; }
-  (( $# == 0 )) || err "bitstack get-onion: unexpected argument: $1 (see: bitstack get-onion help)"
+# host that does not run the stack itself -- copy that file there). The
+# address is sensitive: 'bitstack up' deliberately does not print it.
+cmd_electrs_show() {
+  help_requested "${1:-}" && { help_electrs; return 0; }
+  (( $# == 0 )) || err "bitstack electrs show: unexpected argument: $1 (see: bitstack electrs help)"
 
   bitstack_require_node_user
 
@@ -525,6 +516,17 @@ cmd_get_onion() {
   fi
 
   ok "Onion endpoint: tcp://${host}:50001"
+}
+
+cmd_electrs() {
+  case "${1:-}" in
+    ""|help|-h|--help) help_electrs; return 0 ;;
+    show)   shift; cmd_electrs_show "$@" ;;
+    rotate) shift; cmd_electrs_rotate "$@" ;;
+    set)    shift; cmd_electrs_set "$@" ;;
+    logs)   shift; cmd_electrs_logs "$@" ;;
+    *) err "bitstack electrs: unknown subcommand: $1 (see: bitstack electrs help)" ;;
+  esac
 }
 
 # Idempotently patches ~/.sparrow/config so Sparrow points at the given
@@ -697,7 +699,7 @@ cmd_sparrow() {
   if [[ -z "${electrum_url:-}" ]]; then
     local onion_host
     onion_host="$(bitstack_resolve_onion_host)" \
-      || err "Neither local electrs (tcp://127.0.0.1:50001) nor a known onion endpoint is reachable -- run 'bitstack up' or 'bitstack get-onion' on the electrs host, or copy its ${BITSTACK_ONION_FILE} here."
+      || err "Neither local electrs (tcp://127.0.0.1:50001) nor a known onion endpoint is reachable -- run 'bitstack up' or 'bitstack electrs show' on the electrs host, or copy its ${BITSTACK_ONION_FILE} here."
     target="onion"
     electrum_url="tcp://${onion_host}:50001"
   fi
@@ -983,7 +985,6 @@ main() {
     bitcoin-cli) shift; cmd_bitcoin_cli "$@" ;;
     bitcoind) shift; cmd_bitcoind "$@" ;;
     electrs) shift; cmd_electrs "$@" ;;
-    get-onion) shift; cmd_get_onion "$@" ;;
     sparrow) shift; cmd_sparrow "$@" ;;
     bisq)  shift; cmd_bisq "$@" ;;
     clightning) shift; cmd_clightning "$@" ;;

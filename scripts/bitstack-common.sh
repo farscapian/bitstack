@@ -30,7 +30,7 @@ BITSTACK_BISQ_DIR="/opt/bisq"
 # key (same reasoning as Sparrow's keybase.io fetch: verify against a key
 # fetched somewhere other than the artifact host itself).
 BITSTACK_BISQ_SIGNING_KEY_URL="https://bisq.network/pubkey/E222AA02.asc"
-# Last-known onion hostname 'bitstack up'/'bitstack get-onion' queried
+# Last-known onion hostname 'bitstack up'/'bitstack electrs show' queried
 # from the running tor service. Lets 'bitstack sparrow' resolve an onion
 # address on a client host that does not run the stack itself (copy this
 # file there).
@@ -234,7 +234,7 @@ bitstack_wait_clightning_rpc() {
 
 # Resolve the onion hostname for a remote Sparrow connection: prefer a live
 # query against a running tor service, falling back to the address
-# 'bitstack up'/'bitstack get-onion' last cached to BITSTACK_ONION_FILE
+# 'bitstack up'/'bitstack electrs show' last cached to BITSTACK_ONION_FILE
 # (e.g. on a client host that does not run the stack itself). Nonzero
 # return if neither is available.
 bitstack_resolve_onion_host() {

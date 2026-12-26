@@ -63,7 +63,7 @@ services:
     image: local/tor:${TOR_VERSION}
     # No published ports: this container only publishes the electrs Electrum
     # RPC port as a Tor hidden service (see torrc). Clients reach it with
-    # their own Tor client -- see 'bitstack sparrow' / 'bitstack get-onion'.
+    # their own Tor client -- see 'bitstack sparrow' / 'bitstack electrs show'.
     volumes:
       - ${ONION_DIR}:/var/lib/tor/hidden_service
     networks: [btc]

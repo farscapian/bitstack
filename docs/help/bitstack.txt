@@ -14,8 +14,7 @@ Commands:
   reset               stop the stack and DELETE all node data (~/.bitcoin/*)
   bitcoin-cli         run bitcoin-cli against the running bitcoind container
   bitcoind            tail bitcoind's logs, or print its bitcoin.conf
-  electrs             tail electrs' logs, rotate the onion address, or set a specific private key
-  get-onion           print the onion address publishing electrs' Electrum RPC
+  electrs             tail electrs' logs, or show/rotate/set its onion address
   sparrow             install (first run) and launch Sparrow (local if co-resident, else onion)
   bisq                install (first run) and launch Bisq; no electrs dependency
   clightning          deploy a Core Lightning node against the local bitcoind (not part of 'up')
@@ -36,6 +35,5 @@ their own first run.
 See also: docs/help/bitstack-up.txt, docs/help/bitstack-down.txt,
 docs/help/bitstack-restart.txt, docs/help/bitstack-reset.txt,
 docs/help/bitstack-bitcoin-cli.txt, docs/help/bitstack-bitcoind.txt,
-docs/help/bitstack-electrs.txt, docs/help/bitstack-get-onion.txt,
-docs/help/bitstack-sparrow.txt, docs/help/bitstack-bisq.txt,
-docs/help/bitstack-clightning.txt
+docs/help/bitstack-electrs.txt, docs/help/bitstack-sparrow.txt,
+docs/help/bitstack-bisq.txt, docs/help/bitstack-clightning.txt

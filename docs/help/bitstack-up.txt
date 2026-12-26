@@ -16,9 +16,10 @@ What it does:
      bitcoin.conf if one is not already there)
   3. Deploys the 'bitstack' docker stack (bitcoind + electrs + tor services)
   4. Waits (up to a minute) for the tor service to publish its hidden
-     service and prints the resulting onion address -- electrs' Electrum
-     RPC port (50001), reachable over Tor without opening any firewall
-     ports. See: docs/help/bitstack-get-onion.txt
+     service -- electrs' Electrum RPC port (50001), reachable over Tor
+     without opening any firewall ports. The onion address is sensitive,
+     so it is cached but NOT printed; run 'bitstack electrs show' to see
+     it. See: docs/help/bitstack-electrs.txt
 
 Safe to re-run: 'docker stack deploy' converges the stack to match
 btc-stack.yml without discarding existing data (including the onion
@@ -30,5 +31,4 @@ Help:
 
 See also: docs/help/bitstack-down.txt, docs/help/bitstack-restart.txt,
 docs/help/bitstack-reset.txt, docs/help/bitstack-bitcoin-cli.txt,
-docs/help/bitstack-electrs.txt, docs/help/bitstack-get-onion.txt,
-docs/help/bitstack-sparrow.txt
+docs/help/bitstack-electrs.txt, docs/help/bitstack-sparrow.txt
