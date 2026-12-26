@@ -3,7 +3,7 @@ bitstack electrs -- manage the onion identity publishing electrs' Electrum RPC
 Usage:
   bitstack electrs
   bitstack electrs show
-  bitstack electrs rotate [-f|--force]
+  bitstack electrs rotate-onion [-f|--force]
   bitstack electrs set key <private_key>
   bitstack electrs logs [-f|--follow]
 
@@ -17,7 +17,7 @@ What it does:
   show
     Prints the onion address publishing electrs' Electrum RPC port (50001),
     so a remote Sparrow can reach it without any firewall port-forwarding.
-    Treat the address as sensitive -- 'bitstack up' does not print it.
+    Treat the address as sensitive -- no other bitstack command prints it.
     Queries the running tor service and caches the result to
     .bitstack-onion (machine-local, gitignored) for 'bitstack sparrow' to
     use later -- including from a host that does not run the stack itself
@@ -25,7 +25,7 @@ What it does:
     service is not reachable right now, falls back to the last-known
     address with a warning.
 
-  rotate
+  rotate-onion
     Discards the current onion address and lets Tor generate a brand-new
     one. Irreversible -- the old address stops resolving the moment its
     key is gone. Prompts for confirmation unless -f/--force is given.
@@ -42,19 +42,19 @@ What it does:
     path it uses to derive them for a freshly generated key, so there is
     no need to supply those separately.
 
-  rotate and set key both stop the 'tor' service, replace the
+  rotate-onion and set key both stop the 'tor' service, replace the
   hidden-service key material under ~/.bitstack/onion, restart the
   service, and wait for the (new) onion address to publish -- caching it
-  to .bitstack-onion, same as 'show' does. Node data,
-  electrs, and bitcoind are untouched throughout; only the tor service is
-  bounced.
+  to .bitstack-onion, same as 'show' does. Neither prints the new
+  address; run 'bitstack electrs show' to see it. Node data, electrs, and
+  bitcoind are untouched throughout; only the tor service is bounced.
 
 The address is stable across restarts and redeploys (the key lives in
-~/.bitstack/onion on the host) -- rotate/set key change it deliberately;
-nothing else does.
+~/.bitstack/onion on the host) -- rotate-onion and set key change it
+deliberately; nothing else does.
 
 Requires the stack to be running ('bitstack up' first), except that show
-can fall back to a cached address. rotate and set key
+can fall back to a cached address. rotate-onion and set key
 also reuse the already-built local/tor image to touch ~/.bitstack/onion,
 so neither needs an extra download or build.
 

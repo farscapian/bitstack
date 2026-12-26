@@ -14,7 +14,7 @@ Commands:
   reset               stop the stack and DELETE all node data (~/.bitcoin/*)
   bitcoin-cli         run bitcoin-cli against the running bitcoind container
   bitcoind            tail bitcoind's logs, or print its bitcoin.conf
-  electrs             tail electrs' logs, or show/rotate/set its onion address
+  electrs             tail electrs' logs, or show/rotate/replace its onion address
   sparrow             install (first run) and launch Sparrow (local if co-resident, else onion)
   bisq                install (first run) and launch Bisq; no electrs dependency
   clightning          deploy a Core Lightning node against the local bitcoind (not part of 'up')

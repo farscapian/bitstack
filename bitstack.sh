@@ -355,7 +355,7 @@ cmd_bitcoind() {
   esac
 }
 
-# Common precondition for 'bitstack electrs rotate'/'set key': the stack
+# Common precondition for 'bitstack electrs rotate-onion'/'set key': the stack
 # must be running, and specifically the tor image their helper container
 # reuses to touch ~/.bitstack/onion must already exist locally.
 bitstack_electrs_require_stack() {
@@ -416,9 +416,10 @@ bitstack_electrs_write_key() {
 # else has ~/.bitstack/onion open), runs $1 (a bitstack_electrs_*
 # mutator, plus any further args) against it, then scales tor back to 1
 # and waits for the (new) onion address, caching it to BITSTACK_ONION_FILE
-# like 'bitstack up'/'bitstack electrs show' do. Shared by 'bitstack electrs
-# rotate' and 'bitstack electrs set key'. Callers must have already run
-# bitstack_electrs_require_stack.
+# like 'bitstack up'/'bitstack electrs show' do. Never
+# prints the address (sensitive) -- 'bitstack electrs show' does that.
+# Shared by 'bitstack electrs rotate-onion' and 'bitstack electrs set key'.
+# Callers must have already run bitstack_electrs_require_stack.
 bitstack_electrs_rekey() {
   local mutator="$1"; shift
 
@@ -436,19 +437,20 @@ bitstack_electrs_rekey() {
   local onion_host
   if onion_host="$(bitstack_wait_onion_hostname 60)"; then
     printf '%s\n' "${onion_host}" > "${BITSTACK_ONION_FILE}"
-    ok "New onion address: tcp://${onion_host}:50001"
+    ok "New onion address published -- run 'bitstack electrs show' to print it."
   else
     warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_STACK_NAME}_tor"
+    warn "Once it is up, run 'bitstack electrs show' to print the new address."
   fi
 }
 
-cmd_electrs_rotate() {
+cmd_electrs_rotate_onion() {
   local force=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       help|-h|--help) help_electrs; return 0 ;;
       -f|--force) force=1; shift ;;
-      *) err "bitstack electrs rotate: unexpected argument: $1 (see: bitstack electrs help)" ;;
+      *) err "bitstack electrs rotate-onion: unexpected argument: $1 (see: bitstack electrs help)" ;;
     esac
   done
 
@@ -521,10 +523,10 @@ cmd_electrs_show() {
 cmd_electrs() {
   case "${1:-}" in
     ""|help|-h|--help) help_electrs; return 0 ;;
-    show)   shift; cmd_electrs_show "$@" ;;
-    rotate) shift; cmd_electrs_rotate "$@" ;;
-    set)    shift; cmd_electrs_set "$@" ;;
-    logs)   shift; cmd_electrs_logs "$@" ;;
+    show) shift; cmd_electrs_show "$@" ;;
+    rotate-onion) shift; cmd_electrs_rotate_onion "$@" ;;
+    set)  shift; cmd_electrs_set "$@" ;;
+    logs) shift; cmd_electrs_logs "$@" ;;
     *) err "bitstack electrs: unknown subcommand: $1 (see: bitstack electrs help)" ;;
   esac
 }
@@ -711,7 +713,12 @@ cmd_sparrow() {
     bitstack_write_sparrow_theme "${os_theme}"
   fi
 
-  info "Launching Sparrow (${target}: ${electrum_url})"
+  # Never print the onion address (sensitive).
+  if [[ "$target" == "onion" ]]; then
+    info "Launching Sparrow (onion; run 'bitstack electrs show' to print the address)"
+  else
+    info "Launching Sparrow (${target}: ${electrum_url})"
+  fi
   exec "${BITSTACK_SPARROW_DIR}/bin/Sparrow"
 }
 

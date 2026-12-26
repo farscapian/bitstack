@@ -38,7 +38,8 @@ What it does:
 
   Connecting over onion needs no manual Tor/proxy setup: Sparrow detects the
   .onion address in the server URL and starts its own bundled Tor client
-  automatically.
+  automatically. The onion address is sensitive, so it is not printed at
+  launch; run 'bitstack electrs show' to see it.
 
   Also detects the desktop's light/dark setting on every launch (GNOME's
   color-scheme preference, falling back to checking the gtk-theme name for

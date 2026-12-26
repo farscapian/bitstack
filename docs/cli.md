@@ -86,10 +86,11 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     caching it to `.bitstack-onion` (gitignored, machine-local) for
     `bitstack sparrow` to read later, including from a host that does not
     run the stack itself.
-  - `bitstack electrs rotate [-f|--force]` -- scale the `tor` service to 0,
+  - `bitstack electrs rotate-onion [-f|--force]` -- scale the `tor` service to 0,
     wipe `~/.bitstack/onion`, scale it back to 1 so Tor generates a
     brand-new v3 address, then cache the new address like `bitstack
-    up`/`bitstack electrs show` do. Irreversible (the old address stops
+    up`/`bitstack electrs show` do, without printing it (only `bitstack
+    electrs show` prints the address). Irreversible (the old address stops
     resolving once its key is gone); prompts for confirmation unless
     `-f`/`--force`.
   - `bitstack electrs set key <private_key>` -- same stop/wipe/restart
@@ -102,7 +103,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     generators emit) or the bare base64 of the same 64 raw bytes. Only the
     secret key file is written -- Tor derives the matching public key and
     `.onion` hostname from it itself on next start, the same code path
-    used for a freshly generated key. `rotate` and `set key` both reuse
+    used for a freshly generated key. `rotate-onion` and `set key` both reuse
     the already-built `local/tor` image (via `docker run --entrypoint sh
     ... find/cp`) to touch `~/.bitstack/onion`, so neither needs an extra
     pull or build.
@@ -122,7 +123,8 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     immediately rather than silently writing a dead address, and
     auto-detect errors out too if neither is reachable. Onion connections
     need no manual proxy setup: Sparrow starts its own bundled Tor client
-    when the server URL is a `.onion` address. Also patches `theme` on
+    when the server URL is a `.onion` address. The launch message does not
+    print the onion address. Also patches `theme` on
     every launch to match the desktop's
     light/dark setting (`bitstack_detect_os_theme`: GNOME's `color-scheme`
     gsetting, falling back to checking `gtk-theme` for "dark"; left
@@ -218,7 +220,7 @@ only outbound access to the Tor network plus the `btc` overlay network to
 reach `electrs:50001`. The hidden-service private key lives in
 `~/.bitstack/onion` on the host (a bind mount, not a docker volume),
 keeping the onion address stable across `bitstack up`/`down`/`reset`; use
-`bitstack electrs rotate` or `bitstack electrs set key` to change it
+`bitstack electrs rotate-onion` or `bitstack electrs set key` to change it
 deliberately (see above).
 
 `torrc` (`/etc/tor/torrc` in the image) sets `SocksPort 0`: this daemon only
