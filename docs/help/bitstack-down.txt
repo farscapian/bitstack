@@ -1,22 +1,10 @@
-bitstack down -- stop the bitcoind + electrs stack
+bitstack down -- Stop the stack
+
+Stops bitcoind, electrs, and tor. Node data and the onion address are kept, so
+'bitstack up' resumes where it left off. Safe to rerun.
 
 Usage:
   bitstack down
 
-What it does:
-  Removes the 'bitstack' docker stack (docker stack rm) and waits for its
-  services to fully terminate.
-
-Node data under ~/.bitcoin and ~/.bitstack (the electrs index and the
-onion key) is left in place -- 'bitstack up' picks up right where it left
-off. Use 'bitstack reset' to discard data instead.
-
-Safe to re-run: a no-op (with a message) if the stack is not running.
-
-Help:
-  bitstack down help
-  bitstack help down
-
-See also: docs/help/bitstack-up.txt, docs/help/bitstack-restart.txt,
-docs/help/bitstack-reset.txt, docs/help/bitstack-bitcoin-cli.txt,
-docs/help/bitstack-electrs.txt
+To delete node data as well, use:
+  bitstack reset

@@ -1,65 +1,27 @@
-bitstack electrs -- manage the onion identity publishing electrs' Electrum RPC
+bitstack electrs -- Show electrs logs and manage its onion address
+
+The onion address lets a remote Sparrow reach electrs over Tor. It stays the
+same across restarts and resets unless you change it here.
 
 Usage:
-  bitstack electrs
-  bitstack electrs show
-  bitstack electrs rotate-onion [-f|--force]
-  bitstack electrs set key <private_key>
-  bitstack electrs logs [-f|--follow]
+  bitstack electrs <command>
 
-With no subcommand, prints this help.
-
-What it does:
-  logs [-f|--follow]
-    Prints the electrs service's docker logs. With -f/--follow, streams
-    them continuously instead of printing the current buffer and exiting.
-
-  show
-    Prints the onion address publishing electrs' Electrum RPC port (50001),
-    so a remote Sparrow can reach it without any firewall port-forwarding.
-    Treat the address as sensitive -- no other bitstack command prints it.
-    Queries the running tor service and caches the result to
-    .bitstack-onion (machine-local, gitignored) for 'bitstack sparrow' to
-    use later -- including from a host that does not run the stack itself
-    (copy that file there, or paste the address it prints). If the tor
-    service is not reachable right now, falls back to the last-known
-    address with a warning.
-
-  rotate-onion
-    Discards the current onion address and lets Tor generate a brand-new
-    one. Irreversible -- the old address stops resolving the moment its
-    key is gone. Prompts for confirmation unless -f/--force is given.
-
+Commands:
+  logs [-f]             Show logs; -f, --follow streams them
+  show                  Print the onion address (sensitive; keep it private)
+  rotate-onion [-f]     Replace the onion address with a new random one;
+                        -f, --force skips the confirmation prompt
   set key <private_key>
-    Installs a specific Tor v3 onion service private key instead of
-    generating one, so the resulting .onion address is one you already
-    control -- e.g. restoring a previous identity, or a vanity address
-    generated with a tool like mkp224o. Accepts the "ED25519-V3:<base64>"
-    form (as used by Tor's ADD_ONION control command and most
-    vanity-address generators) or the bare base64 of the same 64 raw
-    bytes. Only the secret key is written; Tor derives the matching public
-    key and .onion hostname from it itself on next start -- the same code
-    path it uses to derive them for a freshly generated key, so there is
-    no need to supply those separately.
+                        Use the onion address of an existing Tor v3 key
+                        (ED25519-V3:<base64>, or the bare base64)
 
-  rotate-onion and set key both stop the 'tor' service, replace the
-  hidden-service key material under ~/.bitstack/onion, restart the
-  service, and wait for the (new) onion address to publish -- caching it
-  to .bitstack-onion, same as 'show' does. Neither prints the new
-  address; run 'bitstack electrs show' to see it. Node data, electrs, and
-  bitcoind are untouched throughout; only the tor service is bounced.
+Examples:
+  bitstack electrs logs -f
+  bitstack electrs show
+  bitstack electrs rotate-onion
+  bitstack electrs set key ED25519-V3:<base64>
 
-The address is stable across restarts and redeploys (the key lives in
-~/.bitstack/onion on the host) -- rotate-onion and set key change it
-deliberately; nothing else does.
-
-Requires the stack to be running ('bitstack up' first), except that show
-can fall back to a cached address. rotate-onion and set key
-also reuse the already-built local/tor image to touch ~/.bitstack/onion,
-so neither needs an extra download or build.
-
-Help:
-  bitstack electrs help
-  bitstack help electrs
-
-See also: docs/help/bitstack-sparrow.txt, docs/help/bitstack-up.txt
+Notes:
+  - rotate-onion and set key take effect immediately, and the old address stops
+    working. A rotated address cannot be recovered without its key.
+  - Neither prints the new address; run 'bitstack electrs show' to see it.

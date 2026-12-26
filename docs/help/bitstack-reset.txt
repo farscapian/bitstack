@@ -1,34 +1,20 @@
-bitstack reset -- stop the stack and DELETE all node data
+bitstack reset -- Stop the stack and DELETE all node data
+
+Deletes everything under ~/.bitcoin (including blocks, chainstate, and
+wallets) and the electrs index. The onion address is kept.
+
+WARNING: Funds in a wallet that is not backed up become UNRECOVERABLE, and the
+next 'bitstack up' needs a full re-sync (hours to days).
 
 Usage:
-  bitstack reset
-  bitstack reset -f | --force
-
-What it does:
-  1. Stops the 'bitstack' stack if it is running (same as 'bitstack down')
-  2. Removes ~/.bitstack/electrs-db (the electrs index)
-  3. Deletes everything under ~/.bitcoin, INCLUDING blocks/, chainstate/,
-     and wallets/ if present
-
-This is destructive. For a fully-validating node it means a full re-sync
-(hours to days) after the next 'bitstack up'. If wallets/ holds an unbacked
-wallet, any funds in it become UNRECOVERABLE.
-
-The Tor hidden-service key (and so the onion address) is untouched -- it
-lives in ~/.bitstack/onion, which 'bitstack reset' does not remove.
-See: docs/help/bitstack-electrs.txt
-
-Confirmation:
-  Interactive runs require TWO confirmations before step 3 deletes
-  blocks/chainstate/wallets: a yes/no prompt naming what will be lost, then
-  typing the literal word RESET.
+  bitstack reset [-f]
 
 Options:
-  -f, --force         Skip both confirmations (scripted use). Use with care.
+  -f, --force   Skip both confirmation prompts
 
-Help:
-  bitstack reset help
-  bitstack help reset
+Examples:
+  bitstack reset      # Asks twice before deleting ~/.bitcoin
+  bitstack reset -f   # Deletes without asking
 
-See also: docs/help/bitstack-up.txt, docs/help/bitstack-down.txt,
-docs/help/bitstack-bitcoin-cli.txt
+Note: the stack is stopped and the electrs index deleted before the prompts, so
+answering no only protects ~/.bitcoin.

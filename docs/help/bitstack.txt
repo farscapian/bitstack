@@ -1,39 +1,27 @@
-bitstack -- control the bitcoind + electrs docker-swarm stack
+bitstack -- Run your own Bitcoin node stack
 
-Run from the bitstack repo root, as your regular login user (not root), an
-active member of the docker group. Requires ./setup.sh to have installed
-docker first -- every 'bitstack' command then initializes the docker swarm
-itself if needed, before doing anything else. 'bitstack up' builds the
-local/bitcoind, local/electrs, and local/tor images itself.
+Command-line tool for deploying and managing bitcoind, electrs, and a Tor
+onion endpoint on docker swarm, plus the wallets and apps that use them.
 
 Commands:
 
-  up                  deploy the bitcoind + electrs + tor stack
-  down                stop the stack; node data is left in place
-  restart             stop then redeploy the stack (down + up)
-  reset               stop the stack and DELETE all node data (~/.bitcoin/*)
-  bitcoin-cli         run bitcoin-cli against the running bitcoind container
-  bitcoind            tail bitcoind's logs, or print its bitcoin.conf
-  electrs             tail electrs' logs, or show/rotate/replace its onion address
-  sparrow             install (first run) and launch Sparrow (local if co-resident, else onion)
-  bisq                install (first run) and launch Bisq; no electrs dependency
-  clightning          deploy a Core Lightning node against the local bitcoind (not part of 'up')
+  up                  Deploy the stack (bitcoind, electrs, tor)
+  down                Stop the stack; node data is kept
+  restart             Stop and redeploy the stack
+  reset               Stop the stack and DELETE all node data
+  bitcoind            Show bitcoind logs or its bitcoin.conf
+  bitcoin-cli         Run bitcoin-cli against the running node
+  electrs             Show electrs logs; show or change its onion address
+  clightning          Deploy and manage a Core Lightning node
+  sparrow             Install and launch Sparrow Wallet
+  bisq                Install and launch Bisq
 
 Use 'bitstack <command> help' for detailed help on any command.
-Use 'bitstack help <command>' as an equivalent form.
 
 Global Options (valid anywhere on the command line):
-  -v, --verbose       Show diagnostics (--verbose is a full alias for -v)
+  -v, --verbose       Show diagnostics
   -q, --quiet         Suppress status messages (errors still shown)
-  --timestamp         Prefix each line with ISO datetime
-  --log-id=ID         Mirror output to ~/.agentstack/logs/bitstack-<ID>.log
+  --timestamp         Prefix each line with an ISO datetime
+  --log-id=<id>       Copy output to ~/.agentstack/logs/bitstack-<id>.log
 
-First-time setup (docker, docker group membership): ./setup.sh --
-'bitstack sparrow' and 'bitstack bisq' each install their own wallet/app on
-their own first run.
-
-See also: docs/help/bitstack-up.txt, docs/help/bitstack-down.txt,
-docs/help/bitstack-restart.txt, docs/help/bitstack-reset.txt,
-docs/help/bitstack-bitcoin-cli.txt, docs/help/bitstack-bitcoind.txt,
-docs/help/bitstack-electrs.txt, docs/help/bitstack-sparrow.txt,
-docs/help/bitstack-bisq.txt, docs/help/bitstack-clightning.txt
+First-time setup: run ./setup.sh from the bitstack repo.

@@ -1,54 +1,22 @@
-bitstack clightning -- deploy and manage a Core Lightning (CLN) node
-against the local bitcoind
+bitstack clightning -- Deploy and manage a Core Lightning node
+
+Runs lightningd against the local bitcoind, as a separate stack that
+'bitstack up' does not start. Requires the main stack to be running.
 
 Usage:
+  bitstack clightning [command]
+
+Commands:
+  (none)          Deploy the node; safe to rerun
+  down            Stop the node; its data is kept
+  restart         Stop and redeploy the node
+  logs [-f]       Show logs; -f, --follow streams them
+  cli [args...]   Run lightning-cli inside the container
+
+Examples:
   bitstack clightning
-  bitstack clightning down
-  bitstack clightning restart
-  bitstack clightning logs [-f|--follow]
-  bitstack clightning cli <command> [args...]
+  bitstack clightning logs -f
+  bitstack clightning cli getinfo
+  bitstack clightning cli help      # lightning-cli's own help
 
-With no subcommand, deploys lightningd. clightning is NOT part of
-'bitstack up' -- it starts only when this command is run, and only this
-command starts it.
-
-What it does:
-  bitstack clightning (no subcommand)
-    Builds the local/clightning image (skipped once its resolved-version
-    tag is already present locally, same as 'bitstack up's images),
-    prepares ~/.bitstack/clightning, and deploys cln-stack.yml as its own
-    separate docker-swarm stack, joining the same overlay network the
-    'bitstack' stack (bitcoind + electrs + tor) already created. Requires
-    that stack to already be running -- lightningd needs a local bitcoind
-    to talk to, over the bitcoind:8332 RPC and the shared cookie file under
-    ~/.bitcoin. Safe to re-run: 'docker stack deploy' converges without
-    discarding node data. Waits (up to a minute) for lightningd's RPC to
-    come up and prints the node's pubkey and its P2P port (9735, published
-    on the host like bitcoind's 8333).
-
-  down
-    Stops the clightning stack only -- bitcoind/electrs/tor (and their
-    data) are untouched. Node data under ~/.bitstack/clightning is left in
-    place.
-
-  restart
-    down followed by a fresh deploy.
-
-  logs [-f|--follow]
-    Prints (or, with -f, streams) lightningd's docker service logs.
-
-  cli <command> [args...]
-    Runs lightning-cli inside the running lightningd container, forwarding
-    all arguments verbatim (e.g. 'bitstack clightning cli newaddr'). Does
-    NOT intercept a bare 'help' argument -- lightning-cli has its own help
-    command, same reasoning as 'bitstack bitcoin-cli'.
-
-Node data (HSM seed, channel state, etc.) lives in ~/.bitstack/clightning
-on the host (a bind mount, not a docker volume) -- stable across
-down/restart, like bitcoind's ~/.bitcoin.
-
-Help:
-  bitstack clightning help
-  bitstack help clightning
-
-See also: docs/help/bitstack-up.txt, docs/help/bitstack-bitcoin-cli.txt
+Node data, including the wallet seed, is stored in ~/.bitstack/clightning.

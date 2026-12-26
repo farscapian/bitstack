@@ -192,6 +192,10 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
 
 Terminal help: `bitstack help`, `bitstack <command> help`, or
 `bitstack help <command>` -- see `docs/help/bitstack*.txt`.
+Keep those files short, in the iotstack style: title, 1-3 line intro,
+`Usage:`, then only the sections that apply (`Commands:`, `Arguments:`,
+`Options:`, `Examples:`, `Notes:`). Implementation detail belongs in this
+file, not in terminal help.
 
 Shared config (`BITSTACK_NODE_USER`, `BITSTACK_BITCOIN_DIR`, `BITSTACK_STACK_NAME`,
 version resolution, stack-state helpers, onion-hostname/local-reachability

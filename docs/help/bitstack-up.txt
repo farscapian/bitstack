@@ -1,34 +1,15 @@
-bitstack up -- deploy the bitcoind + electrs stack
+bitstack up -- Deploy the stack (bitcoind, electrs, tor)
 
-Requires ./setup.sh to have run at least once (docker installed, and this
-user an active member of the docker group). Every 'bitstack' command,
-including this one, initializes the single-node docker swarm itself first
-if it isn't already active -- no separate step needed.
+Builds any missing docker images, prepares ~/.bitcoin, and deploys the stack.
+Safe to rerun; existing node data and the onion address are kept.
 
 Usage:
   bitstack up
 
-What it does:
-  1. Builds the local/bitcoind, local/electrs, and local/tor images, each
-     tagged by resolved version -- skips the build for any image whose tag
-     is already present locally, so re-running is fast
-  2. Prepares ~/.bitcoin (creates the directory, installs the default
-     bitcoin.conf if one is not already there)
-  3. Deploys the 'bitstack' docker stack (bitcoind + electrs + tor services)
-  4. Waits (up to a minute) for the tor service to publish its hidden
-     service -- electrs' Electrum RPC port (50001), reachable over Tor
-     without opening any firewall ports. The onion address is sensitive,
-     so it is cached but NOT printed; run 'bitstack electrs show' to see
-     it. See: docs/help/bitstack-electrs.txt
+Examples:
+  bitstack up             # Deploy, or apply changes to a running stack
+  bitstack electrs show   # Then print the onion address
 
-Safe to re-run: 'docker stack deploy' converges the stack to match
-btc-stack.yml without discarding existing data (including the onion
-address, which is stable across redeploys).
-
-Help:
-  bitstack up help
-  bitstack help up
-
-See also: docs/help/bitstack-down.txt, docs/help/bitstack-restart.txt,
-docs/help/bitstack-reset.txt, docs/help/bitstack-bitcoin-cli.txt,
-docs/help/bitstack-electrs.txt, docs/help/bitstack-sparrow.txt
+Notes:
+  - The onion address is sensitive, so 'up' does not print it.
+  - clightning is not included; start it with 'bitstack clightning'.

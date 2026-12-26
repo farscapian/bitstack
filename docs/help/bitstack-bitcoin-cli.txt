@@ -1,35 +1,16 @@
-bitstack bitcoin-cli -- run bitcoin-cli against the running bitcoind container
+bitstack bitcoin-cli -- Run bitcoin-cli against the running node
+
+Passes all arguments to bitcoin-cli inside the bitcoind container and
+pretty-prints JSON output. Requires the stack to be running.
 
 Usage:
-  bitstack bitcoin-cli [bitcoin-cli args...]
+  bitstack bitcoin-cli [args...]
 
-What it does:
-  Finds the running bitcoind container for the 'bitstack' stack and runs
-  bitcoin-cli inside it (docker exec), using the same datadir the node
-  was started with, so cookie auth just works.
+Examples:
+  bitstack bitcoin-cli getblockchaininfo
+  bitstack bitcoin-cli -rpcwallet=mywallet getbalance
+  bitstack bitcoin-cli help                     # bitcoin-cli's own help
+  bitstack bitcoin-cli help getblockchaininfo   # Help for one RPC command
 
-  Every argument is forwarded to bitcoin-cli unchanged -- flags, the RPC
-  command, and its parameters. This wrapper does NOT intercept 'help' as
-  a bitstack help topic the way other commands do, because bitcoin-cli
-  has its own 'help' RPC (lists or describes RPC commands):
-
-    bitstack bitcoin-cli help
-    bitstack bitcoin-cli help getblockchaininfo
-    bitstack bitcoin-cli getblockchaininfo
-    bitstack bitcoin-cli -rpcwallet=mywallet getbalance
-
-  Output is checked for valid JSON and reformatted with 'jq .' when it is
-  (e.g. 'getblockchaininfo'). Not every bitcoin-cli output is JSON --
-  'help' is plain text, and scalar string results like a block hash print
-  unquoted, so they aren't valid JSON on their own -- anything that isn't
-  valid JSON is printed exactly as bitcoin-cli produced it. Only stdout is
-  checked; RPC errors and connection failures (stderr) are never touched.
-  bitcoin-cli's own exit code is preserved either way.
-
-Requires the stack to be running ('bitstack up' first) and jq (installed
-by ./setup.sh).
-
-Help (for this wrapper itself, not bitcoin-cli):
+To show this page, use:
   bitstack help bitcoin-cli
-
-See also: docs/help/bitstack-up.txt, docs/help/bitstack-sparrow.txt
