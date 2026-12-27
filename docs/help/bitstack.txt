@@ -9,6 +9,7 @@ Commands:
   down                Stop the stack; node data is kept
   restart             Stop and redeploy the stack
   reset               Stop the stack and DELETE all node data
+  info                Show sync, connection, and indexing status
   bitcoind            Show bitcoind logs or its bitcoin.conf
   bitcoin-cli         Run bitcoin-cli against the running node
   electrs             Show electrs logs; show or change its onion address

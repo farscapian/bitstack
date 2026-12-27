@@ -1,0 +1,11 @@
+bitstack info -- Show node status
+
+Shows block validation progress, peer connections, mempool, electrs indexing
+progress, and whether the Tor onion endpoint is up.
+
+Usage:
+  bitstack info
+
+Notes:
+  - electrs starts indexing once bitcoind has finished its initial sync.
+  - The onion address is not printed; run 'bitstack electrs show' to see it.

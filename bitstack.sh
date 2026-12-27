@@ -50,6 +50,7 @@ help_up()     { cat_help bitstack-up.txt; }
 help_down()   { cat_help bitstack-down.txt; }
 help_restart() { cat_help bitstack-restart.txt; }
 help_reset()  { cat_help bitstack-reset.txt; }
+help_info()    { cat_help bitstack-info.txt; }
 help_bitcoin_cli() { cat_help bitstack-bitcoin-cli.txt; }
 help_bitcoind() { cat_help bitstack-bitcoind.txt; }
 help_electrs() { cat_help bitstack-electrs.txt; }
@@ -65,6 +66,7 @@ bitstack_help_topic() {
     down)  help_down ;;
     restart) help_restart ;;
     reset) help_reset ;;
+    info)  help_info ;;
     bitcoin-cli) help_bitcoin_cli ;;
     bitcoind) help_bitcoind ;;
     electrs) help_electrs ;;
@@ -310,6 +312,156 @@ cmd_bitcoin_cli() {
   fi
 
   return "${status}"
+}
+
+bitstack_info_row() { printf '  %-13s %s\n' "$1" "$2"; }
+
+# $1 of $2 as a percentage, truncated (not rounded) so an unfinished sync
+# never reads 100.00%.
+bitstack_info_percent() {
+  awk -v a="$1" -v b="$2" 'BEGIN { p = (b > 0) ? a * 100 / b : 0; printf "%.2f%%", int(p * 100) / 100 }'
+}
+
+# Seconds as a short duration, e.g. 3d 4h / 4h 12m / 12m.
+bitstack_info_duration() {
+  local s="$1"
+  (( s >= 0 )) || s=0
+  if (( s >= 86400 )); then printf '%dd %dh' $((s / 86400)) $((s % 86400 / 3600))
+  elif (( s >= 3600 )); then printf '%dh %dm' $((s / 3600)) $((s % 3600 / 60))
+  else printf '%dm' $((s / 60)); fi
+}
+
+# One RPC against bitcoind container $1. The client timeout keeps
+# 'bitstack info' responsive while bitcoind is busy validating.
+bitstack_info_rpc() {
+  local container="$1"; shift
+  docker exec "$container" bitcoin-cli -datadir="${BITSTACK_BITCOIN_DIR}" -rpcclienttimeout=15 "$@" 2>&1
+}
+
+# Prints the bitcoind section. Sets INFO_BLOCKS to the validated height and
+# INFO_SYNCED to 1 once caught up; leaves them empty/0 if RPC is unavailable.
+bitstack_info_bitcoind() {
+  INFO_BLOCKS="" INFO_SYNCED=0
+  printf 'bitcoind\n'
+
+  local container chain net mempool uptime
+  container="$(bitstack_bitcoind_container)"
+  if [[ -z "$container" ]]; then
+    bitstack_info_row Status "not running (check: docker service ps ${BITSTACK_STACK_NAME}_bitcoind)"
+    return 0
+  fi
+  if ! chain="$(bitstack_info_rpc "$container" getblockchaininfo)" \
+      || ! net="$(bitstack_info_rpc "$container" getnetworkinfo)" \
+      || ! mempool="$(bitstack_info_rpc "$container" getmempoolinfo)" \
+      || ! uptime="$(bitstack_info_rpc "$container" uptime)"; then
+    # During startup the last line is the warmup stage, e.g. "Verifying blocks..."
+    bitstack_info_row Status "not ready: $(tail -n1 <<<"${mempool:-${net:-$chain}}")"
+    return 0
+  fi
+
+  local headers ibd progress tip_time disk pruned version peers_in peers_out txs vbytes warnings
+  IFS=$'\t' read -r INFO_BLOCKS headers ibd progress tip_time disk pruned < <(jq -r \
+    '[.blocks, .headers, .initialblockdownload, .verificationprogress, .time, .size_on_disk, .pruned] | @tsv' <<<"$chain")
+  IFS=$'\t' read -r version peers_in peers_out < <(jq -r \
+    '[(.subversion | gsub("/"; "")), .connections_in, .connections_out] | @tsv' <<<"$net")
+  IFS=$'\t' read -r txs vbytes < <(jq -r '[.size, .bytes] | @tsv' <<<"$mempool")
+
+  bitstack_info_row Status "running, up $(bitstack_info_duration "$uptime") (${version})"
+  if [[ "$ibd" == false ]] && (( INFO_BLOCKS >= headers )); then
+    INFO_SYNCED=1
+    bitstack_info_row Validation "100% (synced)"
+  else
+    bitstack_info_row Validation "$(bitstack_info_percent "$progress" 1) (syncing, $((headers - INFO_BLOCKS)) blocks behind known headers)"
+  fi
+  bitstack_info_row Blocks "${INFO_BLOCKS} / ${headers}"
+  bitstack_info_row "Latest block" "$(bitstack_info_duration $(($(date +%s) - tip_time))) ago"
+  bitstack_info_row Connections "$((peers_in + peers_out)) (${peers_in} in, ${peers_out} out)"
+  bitstack_info_row Mempool "${txs} transactions, $(awk -v b="$vbytes" 'BEGIN { printf "%.1f", b / 1e6 }') vMB"
+  bitstack_info_row "Disk usage" "$(awk -v b="$disk" 'BEGIN { printf "%.1f", b / 1e9 }') GB$([[ "$pruned" == false ]] || printf ' (pruned)')"
+
+  # An array since Core 28, a plain string before that.
+  while IFS= read -r warnings; do
+    [[ -z "$warnings" ]] || bitstack_info_row Warning "$warnings"
+  done < <(jq -r '.warnings | if type == "array" then .[] else . // "" end' <<<"$net")
+}
+
+# Indexed height as reported over the Electrum protocol; nonzero if electrs
+# does not answer promptly (it only serves requests between index batches).
+bitstack_info_electrum_height() {
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  timeout 5 bash -c '
+    exec 3<>/dev/tcp/127.0.0.1/50001 || exit 1
+    printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"blockchain.headers.subscribe\",\"params\":[]}" >&3
+    IFS= read -r line <&3 && printf "%s\n" "$line"
+  ' 2>/dev/null | jq -er '.result.height' 2>/dev/null
+}
+
+# Prints the electrs section; relies on INFO_BLOCKS/INFO_SYNCED from
+# bitstack_info_bitcoind. Reads progress from the log first and only then
+# asks over the Electrum port: electrs 0.12 unwraps its tip header when
+# answering, so a request queued before anything is indexed could crash it.
+bitstack_info_electrs() {
+  printf '\nelectrs\n'
+
+  local container last height=""
+  container="$(bitstack_electrs_container)"
+  if [[ -z "$container" ]]; then
+    bitstack_info_row Status "not running (check: docker service ps ${BITSTACK_STACK_NAME}_electrs)"
+    return 0
+  fi
+  bitstack_info_row Status "running"
+
+  last="$(docker logs --tail 1000 "$container" 2>&1 \
+    | grep -oE 'height=[0-9]+: indexed|waiting for [0-9]+ blocks to download' | tail -n1 || true)"
+  if [[ "$last" == height=* ]]; then
+    height="${last#height=}"
+    height="${height%%:*}"
+  elif [[ -z "$last" ]] && (( INFO_SYNCED )); then
+    height="$(bitstack_info_electrum_height || true)"
+  fi
+
+  if [[ -z "$height" ]]; then
+    if (( INFO_SYNCED )); then
+      bitstack_info_row Indexing "no progress reported yet (check: bitstack electrs logs)"
+    else
+      bitstack_info_row Indexing "waiting for bitcoind to sync"
+    fi
+  elif [[ -z "$INFO_BLOCKS" ]]; then
+    bitstack_info_row Indexing "block ${height} (bitcoind height unknown)"
+  elif (( height >= INFO_BLOCKS )); then
+    bitstack_info_row Indexing "100% (block ${height})"
+  else
+    bitstack_info_row Indexing "$(bitstack_info_percent "$height" "$INFO_BLOCKS") (block ${height} / ${INFO_BLOCKS})"
+  fi
+}
+
+# Never prints the onion address itself -- see cmd_electrs_show.
+bitstack_info_tor() {
+  printf '\ntor\n'
+  if [[ -z "$(bitstack_onion_container)" ]]; then
+    bitstack_info_row Status "not running (check: docker service ps ${BITSTACK_STACK_NAME}_tor)"
+    return 0
+  fi
+  bitstack_info_row Status "running"
+  if [[ -n "$(bitstack_onion_hostname || true)" ]]; then
+    bitstack_info_row Onion "configured (address: bitstack electrs show)"
+  else
+    bitstack_info_row Onion "not created yet"
+  fi
+}
+
+cmd_info() {
+  help_requested "${1:-}" && { help_info; return 0; }
+  (( $# == 0 )) || err "bitstack info: unexpected argument: $1 (see: bitstack info help)"
+
+  bitstack_require_node_user
+  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  command -v jq >/dev/null 2>&1 || err "jq is required to read node status -- run ./setup.sh first."
+
+  local INFO_BLOCKS INFO_SYNCED
+  bitstack_info_bitcoind
+  bitstack_info_electrs
+  bitstack_info_tor
 }
 
 # Prints (or, with -f/--follow, streams) '<service>'s docker service logs --
@@ -1013,6 +1165,7 @@ main() {
     down)  shift; cmd_down "$@" ;;
     restart) shift; cmd_restart "$@" ;;
     reset) shift; cmd_reset "$@" ;;
+    info)  shift; cmd_info "$@" ;;
     bitcoin-cli) shift; cmd_bitcoin_cli "$@" ;;
     bitcoind) shift; cmd_bitcoind "$@" ;;
     electrs) shift; cmd_electrs "$@" ;;

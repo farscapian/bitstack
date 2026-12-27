@@ -174,6 +174,14 @@ bitstack_bitcoind_container() {
     --format '{{.ID}}' | head -n1
 }
 
+# Container ID of the running electrs swarm task, or empty if none.
+bitstack_electrs_container() {
+  docker ps \
+    --filter "label=com.docker.swarm.service.name=${BITSTACK_STACK_NAME}_electrs" \
+    --filter "status=running" \
+    --format '{{.ID}}' | head -n1
+}
+
 # Container ID of the running lightningd swarm task, or empty if none.
 bitstack_clightning_container() {
   docker ps \

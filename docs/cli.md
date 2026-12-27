@@ -60,6 +60,16 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     before deleting `blocks/`, `chainstate/`, or `wallets/` (or
     `-f/--force` to skip, for scripted use). Does NOT remove
     `~/.bitstack/onion` -- the onion address stays stable across resets.
+  - `bitstack info` -- read-only status summary: bitcoind validation %,
+    blocks/headers, connections, mempool, disk usage and node warnings;
+    electrs indexing %; tor state (never the onion address). electrs progress
+    comes from its log, falling back to `blockchain.headers.subscribe` on port
+    50001 only when the log has no answer and bitcoind is synced: electrs only
+    answers between index batches, and 0.12 unwraps its tip header, so a
+    request queued before anything is indexed could crash it. The indexing %
+    is by block count, so early (small) blocks pass faster than later ones.
+    Exits 0 even if a service is down or still starting; nonzero only if the
+    stack is not deployed.
   - `bitstack bitcoin-cli [args...]` -- run `bitcoin-cli` inside the running
     bitcoind container (`docker exec`, same datadir as the node, so cookie
     auth just works). All arguments are forwarded verbatim to `bitcoin-cli`;
