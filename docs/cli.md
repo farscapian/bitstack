@@ -153,6 +153,30 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
   seed file -- runtime detection on every launch (above) is the sole
   source of truth for it.
 
+  - `bitstack multisig <M>of<N> <path>... [-o FILE] [-f] [--taproot]` --
+    combine hardware wallet key exports (files, or a directory scanned
+    non-recursively) into a one-line BIP-389 descriptor file (mode 0600).
+    `scripts/multisig-descriptor.py` (stdlib-only, no node access) parses and
+    assembles; the running bitcoind validates the result, computes the
+    checksum (`getdescriptorinfo`), and derives the first address
+    (`deriveaddresses`). No wallet is created in bitcoind. Parser rules:
+    - Reads Coldcard's multisig (`ccxp-*.json`) and generic JSON exports, JSON
+      objects pairing a key with its path and fingerprint (Electrum, Keystone,
+      Caravan), and any text with `[fingerprint/path]xpub` (BIP-129 key
+      records, descriptors). The outermost JSON fingerprint wins: Coldcard's
+      generic export nests a child-key `xfp` beside each key.
+    - Ypub/Zpub and other SLIP-132 forms become xpub, which bitcoind requires.
+    - Uses `m/48h/0h/<account>h/2h` (`3h` for taproot). Other multisig paths
+      are used with a warning; single-signature paths (44/49/84/86) are
+      refused, as is a key whose depth or last step contradicts its path.
+    - Refuses files holding extended private keys, and never echoes contents.
+    - Keys are sorted by fingerprint, so output does not depend on file names.
+    `wsh(sortedmulti())` is the default because Sparrow (2.5.5 and later)
+    rejects any `tr()` descriptor with a script tree and has no taproot
+    multisig wallet type. `--taproot` writes `tr(H,sortedmulti_a())`, where H
+    is the BIP-341 unspendable point, so only the script path can spend.
+    Revisit the default if Sparrow adds support.
+
   - `bitstack bisq` -- install Bisq (host GUI app, a decentralized P2P
     bitcoin exchange) into `/opt/bisq` if missing or outdated, verifying
     the downloaded `.deb` release asset via its own detached GPG signature

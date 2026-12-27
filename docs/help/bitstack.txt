@@ -14,6 +14,7 @@ Commands:
   bitcoin-cli         Run bitcoin-cli against the running node
   electrs             Show electrs logs; show or change its onion address
   clightning          Deploy and manage a Core Lightning node
+  multisig            Create a multisig wallet from hardware wallet keys
   sparrow             Install and launch Sparrow Wallet
   bisq                Install and launch Bisq
 

@@ -1,0 +1,34 @@
+bitstack multisig -- Create a multisig wallet descriptor
+
+Combines the public keys exported from your hardware wallets into one wallet
+descriptor file, which Sparrow and other wallets can import. Requires the
+stack to be running.
+
+Usage:
+  bitstack multisig <M>of<N> <path>... [options]
+
+Arguments:
+  <M>of<N>            Signatures needed, of the total number of keys (2of3)
+  <path>              Key export files, or a directory containing them
+
+Options:
+  -o, --output FILE   File to write (default: ./multisig-<M>of<N>.txt)
+  -f, --force         Overwrite an existing file
+  --taproot           Create a taproot wallet. Sparrow CANNOT import these
+
+Examples:
+  bitstack multisig 2of3 ~/keys
+  bitstack multisig 2of3 coldcard.json jade.txt trezor.txt -o vault.txt
+
+Getting the key from each device:
+  - Export the multisig key (m/48h/0h/0h/2h), not a single-signature one.
+  - Coldcard, Electrum, and similar JSON exports are read as they are.
+  - For any other device, make a text file holding its fingerprint, path, and
+    key on one line:
+      [a1b2c3d4/48h/0h/0h/2h]xpub6E...
+
+Notes:
+  - Check the first address on your devices, and test spending a small amount,
+    before sending more.
+  - Back up the descriptor file with your seeds: recovering the wallet needs
+    it. It cannot spend, but it reveals your balance and history.

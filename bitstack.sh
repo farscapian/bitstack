@@ -55,6 +55,7 @@ help_bitcoin_cli() { cat_help bitstack-bitcoin-cli.txt; }
 help_bitcoind() { cat_help bitstack-bitcoind.txt; }
 help_electrs() { cat_help bitstack-electrs.txt; }
 help_sparrow() { cat_help bitstack-sparrow.txt; }
+help_multisig() { cat_help bitstack-multisig.txt; }
 help_bisq()    { cat_help bitstack-bisq.txt; }
 help_phoenixd() { cat_help bitstack-phoenixd.txt; }
 help_clightning() { cat_help bitstack-clightning.txt; }
@@ -71,6 +72,7 @@ bitstack_help_topic() {
     bitcoind) help_bitcoind ;;
     electrs) help_electrs ;;
     sparrow) help_sparrow ;;
+    multisig) help_multisig ;;
     bisq)  help_bisq ;;
     phoenixd) help_phoenixd ;;
     clightning) help_clightning ;;
@@ -1136,6 +1138,78 @@ cmd_clightning() {
   esac
 }
 
+# Build a multisig wallet descriptor from hardware wallet key exports.
+# scripts/multisig-descriptor.py reads the vendor files and assembles the
+# descriptor; bitcoind validates it, computes its checksum, and derives the
+# first address. The keys go no further than the local node.
+cmd_multisig() {
+  if (( $# == 0 )) || help_requested "$1"; then help_multisig; return 0; fi
+
+  local output="" force=0 opts=() args=()
+  while (( $# > 0 )); do
+    case "$1" in
+      -o|--output) [[ -n "${2:-}" ]] || err "bitstack multisig: $1 needs a file name"; output="$2"; shift ;;
+      -f|--force) force=1 ;;
+      --taproot) opts+=(--taproot) ;;
+      --) shift; args+=("$@"); break ;;
+      -*) err "bitstack multisig: unknown option: $1 (see: bitstack multisig help)" ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  (( ${#args[@]} >= 2 )) || err "bitstack multisig: needs a quorum and a path, e.g. 'bitstack multisig 2of3 ~/keys'"
+
+  bitstack_require_node_user
+  command -v jq >/dev/null 2>&1 || err "jq is required -- run ./setup.sh first."
+  command -v python3 >/dev/null 2>&1 || err "python3 is required -- run ./setup.sh first."
+
+  # -I: never import modules from the caller's directory or environment.
+  local result
+  result="$(python3 -I "${SCRIPT_DIR}/scripts/multisig-descriptor.py" "${opts[@]}" -- "${args[@]}" 2>&1)" \
+    || err "bitstack multisig: ${result}"
+
+  if [[ -z "$output" ]]; then
+    output="$(jq -r '.keys | length' <<<"$result")"
+    output="multisig-${args[0]%%[!0-9]*}of${output}.txt"
+  fi
+  [[ ! -d "$output" ]] || err "bitstack multisig: ${output} is a directory; -o needs a file name"
+  [[ ! -e "$output" ]] || (( force )) || err "${output} already exists -- choose another with -o, or use -f to overwrite it."
+
+  local container
+  container="$(bitstack_bitcoind_container)"
+  [[ -n "$container" ]] || err "bitcoind is not running -- run 'bitstack up' first."
+
+  local descriptor rpc checksum address
+  descriptor="$(jq -r .descriptor <<<"$result")"
+  rpc="$(bitstack_info_rpc "$container" getdescriptorinfo "$descriptor")" \
+    || err "bitcoind rejected the descriptor: ${rpc}"
+  checksum="$(jq -er .checksum <<<"$rpc")" || err "Unexpected reply from bitcoind: ${rpc}"
+  descriptor="${descriptor}#${checksum}"
+  rpc="$(bitstack_info_rpc "$container" deriveaddresses "$descriptor" '[0,0]')" \
+    || err "bitcoind could not derive an address: ${rpc}"
+  address="$(jq -er '.[0][0]' <<<"$rpc")" || err "Unexpected reply from bitcoind: ${rpc}"
+
+  local warning
+  while IFS= read -r warning; do
+    [[ -z "$warning" ]] || warn "$warning"
+  done < <(jq -r '.warnings[]' <<<"$result")
+
+  # Private to this user: the public keys reveal the wallet's whole history.
+  ( umask 077; printf '%s\n' "$descriptor" >"$output" ) 2>/dev/null || err "Could not write ${output}"
+  chmod 600 "$output"
+
+  ok "Wrote ${output}"
+  printf '\nKeys:\n'
+  jq -r '.keys[] | "  \(.fingerprint)  \(.path)  \(.file)"' <<<"$result"
+  printf '\nFirst receive address:\n  %s\n\n' "$address"
+  if (( ${#opts[@]} > 0 )); then
+    warn "Sparrow cannot import taproot multisig, and many hardware wallets cannot sign for it. Check yours before using this wallet."
+  else
+    info "To import in Sparrow: File > Import Wallet > Output Descriptor"
+  fi
+  info "Check this address on your devices, and test spending a small amount, before sending more."
+}
+
 main() {
   local argv=()
   _as_cli_parse_global_flags argv "$@"
@@ -1170,6 +1244,7 @@ main() {
     bitcoind) shift; cmd_bitcoind "$@" ;;
     electrs) shift; cmd_electrs "$@" ;;
     sparrow) shift; cmd_sparrow "$@" ;;
+    multisig) shift; cmd_multisig "$@" ;;
     bisq)  shift; cmd_bisq "$@" ;;
     phoenixd) shift; cmd_phoenixd "$@" ;;
     clightning) shift; cmd_clightning "$@" ;;

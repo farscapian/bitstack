@@ -55,7 +55,7 @@ main() {
   # ---------------------------------------------------------------- prereqs
   info "Installing prerequisites"
   sudo apt-get update -y
-  sudo apt-get install -y ca-certificates curl gnupg wget tar coreutils jq
+  sudo apt-get install -y ca-certificates curl gnupg wget tar coreutils jq python3
 
   # ------------------------------------------------------------- bitstack command
   info "Wiring up 'bitstack' command"
