@@ -45,6 +45,11 @@ BITSTACK_BISQ_FALLBACK="v1.10.13"
 BITSTACK_CLIGHTNING_FALLBACK="v26.12.1"
 BITSTACK_PHOENIXD_FALLBACK="v0.9.5"
 
+# Appended to the local/phoenixd image tag -- bump by hand whenever
+# phoenixd.Dockerfile or phoenixd-entrypoint.sh change, so an image already
+# built for the same phoenixd version is not reused.
+BITSTACK_PHOENIXD_IMAGE_REVISION="2"
+
 # local/tor has no upstream release to track (tor.Dockerfile just installs the
 # distro tor package) -- bump this by hand whenever tor.Dockerfile, torrc, or
 # tor-entrypoint.sh change in a way that should invalidate the cached image,

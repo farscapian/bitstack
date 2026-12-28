@@ -1,0 +1,12 @@
+bitstack phoenix-cli -- Run phoenix-cli against the running phoenixd
+
+Passes all arguments to phoenix-cli inside the phoenixd container. Requires
+'bitstack phoenixd' to be running in another terminal.
+
+Usage:
+  bitstack phoenix-cli [args...]
+
+Examples:
+  bitstack phoenix-cli getinfo
+  bitstack phoenix-cli getbalance
+  bitstack phoenix-cli --help             # phoenix-cli's own help

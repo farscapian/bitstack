@@ -58,6 +58,7 @@ help_sparrow() { cat_help bitstack-sparrow.txt; }
 help_multisig() { cat_help bitstack-multisig.txt; }
 help_bisq()    { cat_help bitstack-bisq.txt; }
 help_phoenixd() { cat_help bitstack-phoenixd.txt; }
+help_phoenix_cli() { cat_help bitstack-phoenix-cli.txt; }
 help_clightning() { cat_help bitstack-clightning.txt; }
 
 bitstack_help_topic() {
@@ -75,6 +76,7 @@ bitstack_help_topic() {
     multisig) help_multisig ;;
     bisq)  help_bisq ;;
     phoenixd) help_phoenixd ;;
+    phoenix-cli) help_phoenix_cli ;;
     clightning) help_clightning ;;
     *) err "bitstack: unknown help topic: ${1} (try: bitstack help)" ;;
   esac
@@ -976,14 +978,18 @@ cmd_phoenixd() {
   help_requested "${1:-}" && { help_phoenixd; return 0; }
   (( $# == 0 )) || err "bitstack phoenixd: unexpected argument: $1 (see: bitstack phoenixd help)"
 
-  local phoenixd_tag phoenixd_version
+  bitstack_require_node_user
+  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+
+  local phoenixd_tag phoenixd_version phoenixd_image
   phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
   phoenixd_version="${phoenixd_tag#v}"
+  phoenixd_image="local/phoenixd:${phoenixd_version}-${BITSTACK_PHOENIXD_IMAGE_REVISION}"
 
-  bitstack_ensure_image "local/phoenixd:${phoenixd_version}" \
+  bitstack_ensure_image "${phoenixd_image}" \
     docker build \
       --build-arg PHOENIXD_VERSION="${phoenixd_tag}" \
-      -t "local/phoenixd:${phoenixd_version}" \
+      -t "${phoenixd_image}" \
       -f "${SCRIPT_DIR}/app_config/phoenixd.Dockerfile" "${SCRIPT_DIR}/app_config"
 
   # Create the bind mount source first: docker would create it owned by root,
@@ -996,7 +1002,22 @@ cmd_phoenixd() {
     --name phoenixd \
     -v "${BITSTACK_NODE_HOME}/.phoenix:/data" \
     --network "${BITSTACK_STACK_NAME}_btc" \
-    "local/phoenixd:${phoenixd_version}"
+    "${phoenixd_image}"
+}
+
+# Passthrough wrapper: forwards every argument verbatim to phoenix-cli inside
+# the running phoenixd container, where it reads the API password from
+# phoenix.conf in the shared data dir. phoenix-cli has no 'help' subcommand
+# (only --help), so unlike cmd_bitcoin_cli a bare 'help' shows this wrapper's
+# own page and --help still reaches phoenix-cli.
+cmd_phoenix_cli() {
+  [[ "${1:-}" == "help" ]] && { help_phoenix_cli; return 0; }
+
+  bitstack_require_node_user
+  [[ "$(docker container inspect -f '{{.State.Running}}' phoenixd 2>/dev/null)" == "true" ]] \
+    || err "phoenixd is not running -- run 'bitstack phoenixd' in another terminal first."
+
+  docker exec -i phoenixd phoenix-cli "$@"
 }
 
 
@@ -1253,6 +1274,7 @@ main() {
     multisig) shift; cmd_multisig "$@" ;;
     bisq)  shift; cmd_bisq "$@" ;;
     phoenixd) shift; cmd_phoenixd "$@" ;;
+    phoenix-cli) shift; cmd_phoenix_cli "$@" ;;
     clightning) shift; cmd_clightning "$@" ;;
     *) err "Unknown command: ${cmd}. Try 'bitstack help'" ;;
   esac

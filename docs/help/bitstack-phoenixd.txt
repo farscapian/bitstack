@@ -1,7 +1,12 @@
-bitstack phoenixd -- download, verify and run phoenixd (ACINQ) in docker
+bitstack phoenixd -- Run a phoenixd Lightning node using your electrs
 
-Downloads the latest phoenixd release from GitHub, verifies the GPG signature
-over SHA256SUMS.asc (ACINQ/pm47 key), builds a local docker image, then runs it.
-Wallet data, including the seed (seed.dat), is kept in ~/.phoenix -- back it up.
+Builds a docker image from the latest signed ACINQ release and runs it in the
+foreground (Ctrl-C stops it). Requires the stack to be running.
 
-Idempotent on subsequent runs (skips the build if already at latest version).
+Usage:
+  bitstack phoenixd
+
+Notes:
+  Chain data comes from your own electrs, not a public Electrum server.
+  Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
+  Control it from another terminal with 'bitstack phoenix-cli'.

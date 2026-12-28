@@ -223,6 +223,17 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     [-f|--follow]`, and `cli [args...]` (passthrough to `lightning-cli`
     inside the container, same forwarding/no-`help`-interception pattern
     as `bitstack bitcoin-cli`).
+  - `bitstack phoenixd` -- run ACINQ's phoenixd in the foreground in a
+    container on the stack's overlay network, with `~/.phoenix` mounted as
+    its data dir. phoenixd's `--electrum-server` only supports TLS with a
+    trusted certificate, and electrs only speaks plain TCP, so
+    `phoenixd-entrypoint.sh` runs `socat` on the container's loopback to
+    terminate TLS and forward to `electrs:50001`. Its certificate is signed
+    by a throwaway CA created and trusted in that image only. Bump
+    `BITSTACK_PHOENIXD_IMAGE_REVISION` when changing the image.
+  - `bitstack phoenix-cli [args...]` -- passthrough to `phoenix-cli` inside
+    the running phoenixd container. Only a bare `help` is intercepted, since
+    phoenix-cli has `--help` but no `help` command.
 
 Terminal help: `bitstack help`, `bitstack <command> help`, or
 `bitstack help <command>` -- see `docs/help/bitstack*.txt`.
@@ -240,7 +251,8 @@ Per-app files -- the Dockerfiles, their config/entrypoint inputs, and the
 Sparrow seed config -- live under [app_config/](../app_config/):
 `bitcoind.Dockerfile`, `electrs.Dockerfile`, `tor.Dockerfile`,
 `tor-entrypoint.sh`, `torrc`, `bitcoin.conf`, `sparrow-config.json`,
-`clightning.Dockerfile`. `btc-stack.yml` and `cln-stack.yml`
+`clightning.Dockerfile`, `phoenixd.Dockerfile`, `phoenixd-entrypoint.sh`.
+`btc-stack.yml` and `cln-stack.yml`
 (multi-service orchestration, not one app each) stay at the repo root.
 `bitstack_require_siblings` (in `scripts/bitstack-common.sh`) takes a
 sibling-list array name -- `BITSTACK_SIBLINGS` (default) for the main
