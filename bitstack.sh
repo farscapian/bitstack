@@ -981,6 +981,7 @@ cmd_phoenixd() {
   phoenixd_version="${phoenixd_tag#v}"
 
   bitstack_ensure_image "local/phoenixd:${phoenixd_version}" \
+    docker build \
       --build-arg PHOENIXD_VERSION="${phoenixd_tag}" \
       -t "local/phoenixd:${phoenixd_version}" \
       -f "${SCRIPT_DIR}/app_config/phoenixd.Dockerfile" "${SCRIPT_DIR}/app_config"
