@@ -986,8 +986,13 @@ cmd_phoenixd() {
       -t "local/phoenixd:${phoenixd_version}" \
       -f "${SCRIPT_DIR}/app_config/phoenixd.Dockerfile" "${SCRIPT_DIR}/app_config"
 
+  # Create the bind mount source first: docker would create it owned by root,
+  # which the container user (uid 1000) cannot write to.
+  mkdir -p "${BITSTACK_NODE_HOME}/.phoenix"
+
   info "Starting phoenixd ${phoenixd_version} container"
-  docker run --rm -it \
+  # --init: phoenixd ignores SIGINT/SIGTERM as PID 1, so Ctrl-C would not work.
+  docker run --rm -it --init \
     --name phoenixd \
     -v "${BITSTACK_NODE_HOME}/.phoenix:/data" \
     --network "${BITSTACK_STACK_NAME}_btc" \
