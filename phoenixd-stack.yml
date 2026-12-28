@@ -1,0 +1,34 @@
+# Deployed only by 'bitstack phoenixd' -- never by 'bitstack up'. Joins the
+# overlay network the main 'bitstack' stack already created (external: true),
+# so it requires that stack to be up first, but is its own separate swarm
+# stack: 'bitstack phoenixd down' tears this down without touching
+# bitcoind/electrs/tor.
+#
+# Interpolated at deploy time from the environment:
+#   PHOENIXD_VERSION  PHOENIXD_DIR  BTC_NETWORK_NAME
+services:
+  phoenixd:
+    image: local/phoenixd:${PHOENIXD_VERSION}
+    # phoenixd ignores SIGTERM as PID 1, so run it under docker's init.
+    init: true
+    # A service has no terminal to answer phoenixd's first-run prompts on.
+    # 'bitstack phoenixd' asks for the same confirmation before it deploys.
+    command:
+      - --agree-to-terms-of-service
+    volumes:
+      - ${PHOENIXD_DIR}:/data
+    # No published ports: phoenixd only makes outbound connections, and its
+    # HTTP API stays on the container's loopback ('bitstack phoenix-cli').
+    networks: [btc]
+    deploy:
+      # Never more than 1: two instances sharing a seed can force-close channels.
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+
+networks:
+  btc:
+    external: true
+    name: ${BTC_NETWORK_NAME}

@@ -18,15 +18,17 @@ BITSTACK_DATA_DIR="${BITSTACK_NODE_HOME}/.bitstack"
 BITSTACK_ELECTRS_DB_DIR="${BITSTACK_DATA_DIR}/electrs-db"
 BITSTACK_ONION_DIR="${BITSTACK_DATA_DIR}/onion"
 BITSTACK_CLIGHTNING_DIR="${BITSTACK_DATA_DIR}/clightning"     # bind-mounted into the lightningd container
+BITSTACK_PHOENIXD_DIR="${BITSTACK_NODE_HOME}/.phoenix"       # bind-mounted into the phoenixd container
 BITSTACK_STACK_NAME="bitstack"
 # 'bitstack clightning' deploys its own separate swarm stack (see
 # cln-stack.yml) -- not part of BITSTACK_STACK_NAME -- so it starts only on
 # that explicit command and 'bitstack clightning down' never touches
 # bitcoind/electrs/tor.
 BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"
+# Likewise for 'bitstack phoenixd' (see phoenixd-stack.yml).
+BITSTACK_PHOENIXD_STACK_NAME="${BITSTACK_STACK_NAME}-phoenixd"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_BISQ_DIR="/opt/bisq"
-BITSTACK_PHOENIXD_DIR="/opt/phoenixd"
 # Canonical, independent-of-GitHub source for Bisq's release-signing public
 # key (same reasoning as Sparrow's keybase.io fetch: verify against a key
 # fetched somewhere other than the artifact host itself).
@@ -62,6 +64,9 @@ BITSTACK_SIBLINGS=(app_config/bitcoind.Dockerfile app_config/electrs.Dockerfile 
 # its own opt-in siblings list so the main stack's precondition never
 # depends on files it doesn't use.
 BITSTACK_CLN_SIBLINGS=(app_config/clightning.Dockerfile cln-stack.yml)
+# Same, for 'bitstack phoenixd'.
+# shellcheck disable=SC2034  # used by name in bitstack_require_siblings
+BITSTACK_PHOENIXD_SIBLINGS=(app_config/phoenixd.Dockerfile app_config/phoenixd-entrypoint.sh phoenixd-stack.yml)
 
 # Fail unless invoked as BITSTACK_NODE_USER (setup.sh still needs sudo for
 # apt; docker itself is run bare, see bitstack_require_docker_group), but
@@ -171,6 +176,10 @@ bitstack_cln_stack_exists() {
   docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_CLN_STACK_NAME}"
 }
 
+bitstack_phoenixd_stack_exists() {
+  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_PHOENIXD_STACK_NAME}"
+}
+
 # Container ID of the running bitcoind swarm task, or empty if none.
 bitstack_bitcoind_container() {
   docker ps \
@@ -191,6 +200,14 @@ bitstack_electrs_container() {
 bitstack_clightning_container() {
   docker ps \
     --filter "label=com.docker.swarm.service.name=${BITSTACK_CLN_STACK_NAME}_lightningd" \
+    --filter "status=running" \
+    --format '{{.ID}}' | head -n1
+}
+
+# Container ID of the running phoenixd swarm task, or empty if none.
+bitstack_phoenixd_container() {
+  docker ps \
+    --filter "label=com.docker.swarm.service.name=${BITSTACK_PHOENIXD_STACK_NAME}_phoenixd" \
     --filter "status=running" \
     --format '{{.ID}}' | head -n1
 }
@@ -247,6 +264,22 @@ bitstack_wait_clightning_rpc() {
   done
 }
 
+# Poll for phoenixd's HTTP API (via phoenix-cli inside its container) to
+# respond.
+bitstack_wait_phoenixd_api() {
+  local timeout="${1:-60}" waited=0 container
+  while true; do
+    container="$(bitstack_phoenixd_container)"
+    if [[ -n "$container" ]] \
+        && docker exec "$container" phoenix-cli getinfo >/dev/null 2>&1; then
+      return 0
+    fi
+    ((waited >= timeout)) && return 1
+    sleep 2
+    ((waited += 2))
+  done
+}
+
 # Resolve the onion hostname for a remote Sparrow connection: prefer a live
 # query against a running tor service, falling back to the address
 # 'bitstack up'/'bitstack electrs show' last cached to BITSTACK_ONION_FILE
@@ -295,6 +328,19 @@ bitstack_wait_cln_stack_gone() {
     ((waited >= timeout)) && return 1
     sleep 2
     ((waited += 2))
+  done
+  return 0
+}
+
+# Wait for the phoenixd container itself to exit after 'docker stack rm'. The
+# service disappears first, while its container may still be shutting down, and
+# a second phoenixd must not start on the same wallet until it is gone.
+bitstack_wait_phoenixd_gone() {
+  local timeout="${1:-60}" waited=0
+  while bitstack_phoenixd_stack_exists || [[ -n "$(bitstack_phoenixd_container)" ]]; do
+    ((waited >= timeout)) && return 1
+    sleep 1
+    ((waited += 1))
   done
   return 0
 }

@@ -14,7 +14,7 @@ Commands:
   bitcoin-cli         Run bitcoin-cli against the running node
   electrs             Show electrs logs; show or change its onion address
   clightning          Deploy and manage a Core Lightning node
-  phoenixd            Run a phoenixd Lightning node using your electrs
+  phoenixd            Deploy and manage a phoenixd Lightning node
   phoenix-cli         Run phoenix-cli against the running phoenixd
   multisig            Create a multisig wallet from hardware wallet keys
   sparrow             Install and launch Sparrow Wallet

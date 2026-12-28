@@ -223,14 +223,29 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     [-f|--follow]`, and `cli [args...]` (passthrough to `lightning-cli`
     inside the container, same forwarding/no-`help`-interception pattern
     as `bitstack bitcoin-cli`).
-  - `bitstack phoenixd` -- run ACINQ's phoenixd in the foreground in a
-    container on the stack's overlay network, with `~/.phoenix` mounted as
-    its data dir. phoenixd's `--electrum-server` only supports TLS with a
-    trusted certificate, and electrs only speaks plain TCP, so
-    `phoenixd-entrypoint.sh` runs `socat` on the container's loopback to
-    terminate TLS and forward to `electrs:50001`. Its certificate is signed
-    by a throwaway CA created and trusted in that image only. Bump
-    `BITSTACK_PHOENIXD_IMAGE_REVISION` when changing the image.
+  - `bitstack phoenixd` -- deploy ACINQ's phoenixd as its own swarm stack
+    (`phoenixd-stack.yml`, `BITSTACK_PHOENIXD_STACK_NAME`), the same way as
+    `bitstack clightning`: never started by `bitstack up`, and joined to the
+    main stack's overlay network, so that stack must be running. Subcommands:
+    `down`, `restart`, `logs [-f|--follow]`. `~/.phoenix` is mounted as its
+    data dir and kept across `down`/`restart`.
+    - No ports are published. The HTTP API listens on the container's
+      loopback only; use `bitstack phoenix-cli`.
+    - phoenixd writes `seed.dat` before showing its first-run prompts, and a
+      service has no terminal to answer them. So the stack passes
+      `--agree-to-terms-of-service`, and `bitstack phoenixd` asks for the
+      confirmation itself when `~/.phoenix/seed.dat` does not exist.
+    - Two instances must never share a wallet: `down` waits for the container
+      to exit (not just the service), and deploying is refused while a
+      `phoenixd` container from the older foreground version is running.
+    - `bitstack down`, `restart`, and `reset` refuse to run while this stack
+      is up, because swarm cannot remove a network that is in use.
+    - phoenixd's `--electrum-server` only supports TLS with a trusted
+      certificate, and electrs only speaks plain TCP, so
+      `phoenixd-entrypoint.sh` runs `socat` on the container's loopback to
+      terminate TLS and forward to `electrs:50001`. Its certificate is signed
+      by a throwaway CA created and trusted in that image only. Bump
+      `BITSTACK_PHOENIXD_IMAGE_REVISION` when changing the image.
   - `bitstack phoenix-cli [args...]` -- passthrough to `phoenix-cli` inside
     the running phoenixd container. Only a bare `help` is intercepted, since
     phoenix-cli has `--help` but no `help` command.
@@ -252,13 +267,14 @@ Sparrow seed config -- live under [app_config/](../app_config/):
 `bitcoind.Dockerfile`, `electrs.Dockerfile`, `tor.Dockerfile`,
 `tor-entrypoint.sh`, `torrc`, `bitcoin.conf`, `sparrow-config.json`,
 `clightning.Dockerfile`, `phoenixd.Dockerfile`, `phoenixd-entrypoint.sh`.
-`btc-stack.yml` and `cln-stack.yml`
-(multi-service orchestration, not one app each) stay at the repo root.
+The stack files (`btc-stack.yml`, `cln-stack.yml`, `phoenixd-stack.yml`)
+stay at the repo root.
 `bitstack_require_siblings` (in `scripts/bitstack-common.sh`) takes a
 sibling-list array name -- `BITSTACK_SIBLINGS` (default) for the main
 stack's files, checked before `bitstack up`/`setup.sh` proceed, and the
 separate `BITSTACK_CLN_SIBLINGS` (`clightning.Dockerfile`, `cln-stack.yml`)
-checked only before `bitstack clightning` deploys -- so the main stack's
+checked only before `bitstack clightning` deploys (`BITSTACK_PHOENIXD_SIBLINGS`
+likewise for `bitstack phoenixd`) -- so the main stack's
 precondition never depends on files it doesn't use.
 
 ## Tor hidden service

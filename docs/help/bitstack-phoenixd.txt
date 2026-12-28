@@ -1,12 +1,19 @@
-bitstack phoenixd -- Run a phoenixd Lightning node using your electrs
+bitstack phoenixd -- Deploy and manage a phoenixd Lightning node
 
-Builds a docker image from the latest signed ACINQ release and runs it in the
-foreground (Ctrl-C stops it). Requires the stack to be running.
+Runs ACINQ's phoenixd against your own electrs, as a separate stack that
+'bitstack up' does not start. Requires the main stack to be running.
 
 Usage:
-  bitstack phoenixd
+  bitstack phoenixd [command]
+
+Commands:
+  (none)          Deploy the node; safe to rerun
+  down            Stop the node; its data is kept
+  restart         Stop and redeploy the node
+  logs [-f]       Show logs; -f, --follow streams them
 
 Notes:
-  Chain data comes from your own electrs, not a public Electrum server.
+  The first run asks you to confirm before it creates a wallet.
   Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
-  Control it from another terminal with 'bitstack phoenix-cli'.
+  Control the node with 'bitstack phoenix-cli'.
+  Stop phoenixd before 'bitstack down', 'restart', or 'reset'.

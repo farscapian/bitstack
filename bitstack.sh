@@ -185,6 +185,10 @@ bitstack_do_down() {
     info "Stack '${BITSTACK_STACK_NAME}' is not running."
     return 0
   fi
+  # Swarm refuses to remove the shared network while phoenixd is attached,
+  # which would fail this halfway through.
+  ! bitstack_phoenixd_stack_exists \
+    || err "phoenixd is using this stack -- run 'bitstack phoenixd down' first."
   info "Stopping stack '${BITSTACK_STACK_NAME}'"
   docker stack rm "${BITSTACK_STACK_NAME}"
   bitstack_wait_stack_gone 120 \
@@ -974,35 +978,138 @@ cmd_bisq() {
   exec "${BITSTACK_BISQ_DIR}/bin/Bisq"
 }
 
-cmd_phoenixd() {
-  help_requested "${1:-}" && { help_phoenixd; return 0; }
-  (( $# == 0 )) || err "bitstack phoenixd: unexpected argument: $1 (see: bitstack phoenixd help)"
+# phoenixd's own first-run prompts need a terminal, which a swarm service does
+# not have, so phoenixd-stack.yml passes --agree-to-terms-of-service and this
+# asks instead. phoenixd writes seed.dat on its first start, so an existing
+# one means the wallet was already set up.
+bitstack_confirm_phoenixd_wallet() {
+  [[ ! -e "${BITSTACK_PHOENIXD_DIR}/seed.dat" ]] || return 0
 
+  cat <<INFO
+
+No wallet found in ${BITSTACK_PHOENIXD_DIR}; phoenixd will create one.
+
+  - phoenixd is self-custodial: you alone are responsible for your funds.
+  - Back up ${BITSTACK_PHOENIXD_DIR}/seed.dat once it is created, or you risk
+    losing your funds.
+  - Never use the same seed in another Phoenix instance, mobile or server; it
+    causes channel force-closes.
+  - Liquidity is managed automatically. The fee to create your first channel
+    can be significant, and payments too small to cover it become fee credit,
+    which is non-refundable. See https://phoenix.acinq.co/server/auto-liquidity
+
+INFO
+  local reply=""
+  read -r -p "Type 'I understand' to continue: " reply 2>/dev/null </dev/tty \
+    || err "Creating a phoenixd wallet needs confirmation -- run 'bitstack phoenixd' in a terminal."
+  [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
+}
+
+# Builds the local/phoenixd image if needed and deploys phoenixd-stack.yml as
+# its own swarm stack on the main stack's overlay network, like
+# cmd_clightning_deploy. Never a side effect of 'bitstack up'.
+cmd_phoenixd_deploy() {
   bitstack_require_node_user
-  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
 
-  local phoenixd_tag phoenixd_version phoenixd_image
+  bitstack_stack_exists \
+    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first (phoenixd needs a local electrs to talk to)."
+
+  # Earlier versions ran phoenixd in the foreground as a container of this
+  # name. Two instances must never share a wallet.
+  [[ "$(docker container inspect -f '{{.State.Running}}' phoenixd 2>/dev/null)" != "true" ]] \
+    || err "phoenixd is already running outside the stack -- stop it first: docker stop phoenixd"
+
+  bitstack_confirm_phoenixd_wallet
+
+  local phoenixd_tag phoenixd_version image_version
   phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
   phoenixd_version="${phoenixd_tag#v}"
-  phoenixd_image="local/phoenixd:${phoenixd_version}-${BITSTACK_PHOENIXD_IMAGE_REVISION}"
+  image_version="${phoenixd_version}-${BITSTACK_PHOENIXD_IMAGE_REVISION}"
 
-  bitstack_ensure_image "${phoenixd_image}" \
+  bitstack_ensure_image "local/phoenixd:${image_version}" \
     docker build \
       --build-arg PHOENIXD_VERSION="${phoenixd_tag}" \
-      -t "${phoenixd_image}" \
+      -t "local/phoenixd:${image_version}" \
       -f "${SCRIPT_DIR}/app_config/phoenixd.Dockerfile" "${SCRIPT_DIR}/app_config"
 
-  # Create the bind mount source first: docker would create it owned by root,
-  # which the container user (uid 1000) cannot write to.
-  mkdir -p "${BITSTACK_NODE_HOME}/.phoenix"
+  # Swarm rejects a bind mount whose source does not exist.
+  mkdir -p "${BITSTACK_PHOENIXD_DIR}"
 
-  info "Starting phoenixd ${phoenixd_version} container"
-  # --init: phoenixd ignores SIGINT/SIGTERM as PID 1, so Ctrl-C would not work.
-  docker run --rm -it --init \
-    --name phoenixd \
-    -v "${BITSTACK_NODE_HOME}/.phoenix:/data" \
-    --network "${BITSTACK_STACK_NAME}_btc" \
-    "${phoenixd_image}"
+  info "Deploying stack '${BITSTACK_PHOENIXD_STACK_NAME}' (phoenixd ${phoenixd_version})"
+  PHOENIXD_VERSION="${image_version}" \
+    PHOENIXD_DIR="${BITSTACK_PHOENIXD_DIR}" \
+    BTC_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc" \
+    docker stack deploy --resolve-image never \
+    -c "${SCRIPT_DIR}/phoenixd-stack.yml" "${BITSTACK_PHOENIXD_STACK_NAME}"
+
+  ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' deployed."
+
+  info "Waiting for phoenixd's API to come up"
+  if bitstack_wait_phoenixd_api 60; then
+    cat <<INFO
+
+Stack:  docker stack services ${BITSTACK_PHOENIXD_STACK_NAME}
+Logs:   bitstack phoenixd logs -f
+CLI:    bitstack phoenix-cli <command> [args...]
+Backup: ${BITSTACK_PHOENIXD_DIR}/seed.dat
+
+INFO
+  else
+    warn "phoenixd's API is not ready yet -- check: bitstack phoenixd logs -f"
+  fi
+}
+
+# Idempotent: fine to call with no phoenixd stack up.
+cmd_phoenixd_down() {
+  help_requested "${1:-}" && { help_phoenixd; return 0; }
+  (( $# == 0 )) || err "bitstack phoenixd down: unexpected argument: $1 (see: bitstack phoenixd help)"
+
+  bitstack_require_node_user
+  if ! bitstack_phoenixd_stack_exists; then
+    info "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running."
+    return 0
+  fi
+  info "Stopping stack '${BITSTACK_PHOENIXD_STACK_NAME}'"
+  docker stack rm "${BITSTACK_PHOENIXD_STACK_NAME}"
+  # An error, not a warning: 'restart' must not start a second instance.
+  bitstack_wait_phoenixd_gone 60 \
+    || err "Timed out waiting for phoenixd to stop -- check 'docker ps', then try again."
+  ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' stopped. Wallet data under ${BITSTACK_PHOENIXD_DIR} was left in place."
+}
+
+cmd_phoenixd_restart() {
+  help_requested "${1:-}" && { help_phoenixd; return 0; }
+  (( $# == 0 )) || err "bitstack phoenixd restart: unexpected argument: $1 (see: bitstack phoenixd help)"
+
+  cmd_phoenixd_down
+  cmd_phoenixd_deploy
+}
+
+cmd_phoenixd_logs() {
+  local opts=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      help|-h|--help) help_phoenixd; return 0 ;;
+      -f|--follow) opts=(-f); shift ;;
+      *) err "bitstack phoenixd logs: unexpected argument: $1 (see: bitstack phoenixd help)" ;;
+    esac
+  done
+
+  bitstack_require_node_user
+  bitstack_phoenixd_stack_exists || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
+  docker service logs "${opts[@]}" "${BITSTACK_PHOENIXD_STACK_NAME}_phoenixd"
+}
+
+cmd_phoenixd() {
+  case "${1:-}" in
+    "")    cmd_phoenixd_deploy ;;
+    help|-h|--help) help_phoenixd ;;
+    down)    shift; cmd_phoenixd_down "$@" ;;
+    restart) shift; cmd_phoenixd_restart "$@" ;;
+    logs)    shift; cmd_phoenixd_logs "$@" ;;
+    *) err "bitstack phoenixd: unknown subcommand: $1 (see: bitstack phoenixd help)" ;;
+  esac
 }
 
 # Passthrough wrapper: forwards every argument verbatim to phoenix-cli inside
@@ -1014,12 +1121,15 @@ cmd_phoenix_cli() {
   [[ "${1:-}" == "help" ]] && { help_phoenix_cli; return 0; }
 
   bitstack_require_node_user
-  [[ "$(docker container inspect -f '{{.State.Running}}' phoenixd 2>/dev/null)" == "true" ]] \
-    || err "phoenixd is not running -- run 'bitstack phoenixd' in another terminal first."
+  bitstack_phoenixd_stack_exists || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
 
-  docker exec -i phoenixd phoenix-cli "$@"
+  local container
+  container="$(bitstack_phoenixd_container)"
+  [[ -n "$container" ]] \
+    || err "phoenixd container not found (stack up but service not ready?) -- check: docker service ps ${BITSTACK_PHOENIXD_STACK_NAME}_phoenixd"
+
+  docker exec -i "$container" phoenix-cli "$@"
 }
-
 
 # Builds the local/clightning image (skipped once its resolved-version tag
 # already exists locally, like 'bitstack up's images), prepares
