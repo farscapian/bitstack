@@ -55,6 +55,7 @@ help_bitcoind() { cat_help bitstack-bitcoind.txt; }
 help_electrs() { cat_help bitstack-electrs.txt; }
 help_sparrow() { cat_help bitstack-sparrow.txt; }
 help_bisq()    { cat_help bitstack-bisq.txt; }
+help_phoenixd() { cat_help bitstack-phoenixd.txt; }
 help_clightning() { cat_help bitstack-clightning.txt; }
 
 bitstack_help_topic() {
@@ -69,6 +70,7 @@ bitstack_help_topic() {
     electrs) help_electrs ;;
     sparrow) help_sparrow ;;
     bisq)  help_bisq ;;
+    phoenixd) help_phoenixd ;;
     clightning) help_clightning ;;
     *) err "bitstack: unknown help topic: ${1} (try: bitstack help)" ;;
   esac
@@ -816,6 +818,54 @@ cmd_bisq() {
   exec "${BITSTACK_BISQ_DIR}/bin/Bisq"
 }
 
+# Installs phoenixd into BITSTACK_PHOENIXD_DIR, verifying the release tarball
+# via ACINQ's GPG signature over SHA256SUMS.asc. Idempotent: skips when the
+# latest release is already installed (bitstack_app_current).
+bitstack_ensure_phoenixd_installed() {
+  bitstack_app_current "${BITSTACK_PHOENIXD_DIR}/phoenixd" ACINQ/phoenixd && return 0
+
+  local phoenixd_tag phoenixd_version
+  phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
+  phoenixd_version="${phoenixd_tag#v}"
+  info "Installing phoenixd ${phoenixd_version}"
+
+  local tmp
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '${tmp}'" RETURN
+  cd "${tmp}"
+
+  local tarball="phoenixd-${phoenixd_version}-linux-x64.tar.gz"
+  local sums="SHA256SUMS.asc"
+  local base="https://github.com/ACINQ/phoenixd/releases/download/${phoenixd_tag}"
+  curl -fsSLO "${base}/${tarball}"
+  curl -fsSLO "${base}/${sums}"
+
+  curl -fsSL https://acinq.co/pgp/padioupm.asc | gpg --import
+  gpg --verify "${sums}"
+  gpg -d "${sums}" 2>/dev/null | sha256sum -c --ignore-missing
+
+  tar -xzf "${tarball}"
+  local extracted="phoenixd-${phoenixd_version}-linux-x64"
+  printf '%s\n' "${phoenixd_tag}" > "${extracted}/.bitstack-version"
+  sudo rm -rf "${BITSTACK_PHOENIXD_DIR}"
+  sudo mv "${extracted}" "${BITSTACK_PHOENIXD_DIR}"
+  sudo chown -R "$(id -u):$(id -g)" "${BITSTACK_PHOENIXD_DIR}"
+
+  ok "phoenixd ${phoenixd_version} installed."
+}
+
+cmd_phoenixd() {
+  help_requested "${1:-}" && { help_phoenixd; return 0; }
+  (( $# == 0 )) || err "bitstack phoenixd: unexpected argument: $1 (see: bitstack phoenixd help)"
+
+  bitstack_ensure_phoenixd_installed
+
+  info "Launching phoenixd"
+  exec "${BITSTACK_PHOENIXD_DIR}/phoenixd"
+}
+
+
 # Builds the local/clightning image (skipped once its resolved-version tag
 # already exists locally, like 'bitstack up's images), prepares
 # BITSTACK_CLIGHTNING_DIR, and deploys cln-stack.yml as its own separate
@@ -994,6 +1044,7 @@ main() {
     electrs) shift; cmd_electrs "$@" ;;
     sparrow) shift; cmd_sparrow "$@" ;;
     bisq)  shift; cmd_bisq "$@" ;;
+    phoenixd) shift; cmd_phoenixd "$@" ;;
     clightning) shift; cmd_clightning "$@" ;;
     *) err "Unknown command: ${cmd}. Try 'bitstack help'" ;;
   esac

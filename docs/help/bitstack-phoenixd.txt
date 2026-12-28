@@ -1,0 +1,6 @@
+bitstack phoenixd -- download, verify, install and run phoenixd (ACINQ)
+
+Downloads the latest phoenixd release from GitHub, verifies the GPG signature
+over SHA256SUMS.asc (ACINQ/pm47 key), installs to /opt/phoenixd, then execs it.
+
+Idempotent on subsequent runs (skips re-download if already at latest version).

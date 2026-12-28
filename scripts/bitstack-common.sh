@@ -26,6 +26,7 @@ BITSTACK_STACK_NAME="bitstack"
 BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_BISQ_DIR="/opt/bisq"
+BITSTACK_PHOENIXD_DIR="/opt/phoenixd"
 # Canonical, independent-of-GitHub source for Bisq's release-signing public
 # key (same reasoning as Sparrow's keybase.io fetch: verify against a key
 # fetched somewhere other than the artifact host itself).
@@ -42,6 +43,7 @@ BITSTACK_ELECTRS_FALLBACK="v0.12.1"
 BITSTACK_SPARROW_FALLBACK="2.5.7"
 BITSTACK_BISQ_FALLBACK="v1.10.13"
 BITSTACK_CLIGHTNING_FALLBACK="v26.12.1"
+BITSTACK_PHOENIXD_FALLBACK="v0.9.5"
 
 # local/tor has no upstream release to track (tor.Dockerfile just installs the
 # distro tor package) -- bump this by hand whenever tor.Dockerfile, torrc, or
