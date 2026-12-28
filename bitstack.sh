@@ -818,51 +818,25 @@ cmd_bisq() {
   exec "${BITSTACK_BISQ_DIR}/bin/Bisq"
 }
 
-# Installs phoenixd into BITSTACK_PHOENIXD_DIR, verifying the release tarball
-# via ACINQ's GPG signature over SHA256SUMS.asc. Idempotent: skips when the
-# latest release is already installed (bitstack_app_current).
-bitstack_ensure_phoenixd_installed() {
-  bitstack_app_current "${BITSTACK_PHOENIXD_DIR}/phoenixd" ACINQ/phoenixd && return 0
-
-  local phoenixd_tag phoenixd_version
-  phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
-  phoenixd_version="${phoenixd_tag#v}"
-  info "Installing phoenixd ${phoenixd_version}"
-
-  local tmp
-  tmp="$(mktemp -d)"
-  # shellcheck disable=SC2064
-  trap "rm -rf '${tmp}'" RETURN
-  cd "${tmp}"
-
-  local tarball="phoenixd-${phoenixd_version}-linux-x64.tar.gz"
-  local sums="SHA256SUMS.asc"
-  local base="https://github.com/ACINQ/phoenixd/releases/download/${phoenixd_tag}"
-  curl -fsSLO "${base}/${tarball}"
-  curl -fsSLO "${base}/${sums}"
-
-  curl -fsSL https://acinq.co/pgp/padioupm.asc | gpg --import
-  gpg --verify "${sums}"
-  gpg -d "${sums}" 2>/dev/null | sha256sum -c --ignore-missing
-
-  tar -xzf "${tarball}"
-  local extracted="phoenixd-${phoenixd_version}-linux-x64"
-  printf '%s\n' "${phoenixd_tag}" > "${extracted}/.bitstack-version"
-  sudo rm -rf "${BITSTACK_PHOENIXD_DIR}"
-  sudo mv "${extracted}" "${BITSTACK_PHOENIXD_DIR}"
-  sudo chown -R "$(id -u):$(id -g)" "${BITSTACK_PHOENIXD_DIR}"
-
-  ok "phoenixd ${phoenixd_version} installed."
-}
-
 cmd_phoenixd() {
   help_requested "${1:-}" && { help_phoenixd; return 0; }
   (( $# == 0 )) || err "bitstack phoenixd: unexpected argument: $1 (see: bitstack phoenixd help)"
 
-  bitstack_ensure_phoenixd_installed
+  local phoenixd_tag phoenixd_version
+  phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
+  phoenixd_version="${phoenixd_tag#v}"
 
-  info "Launching phoenixd"
-  exec "${BITSTACK_PHOENIXD_DIR}/phoenixd"
+  bitstack_ensure_image "local/phoenixd:${phoenixd_version}" \
+      --build-arg PHOENIXD_VERSION="${phoenixd_tag}" \
+      -t "local/phoenixd:${phoenixd_version}" \
+      -f "${SCRIPT_DIR}/app_config/phoenixd.Dockerfile" "${SCRIPT_DIR}/app_config"
+
+  info "Starting phoenixd ${phoenixd_version} container"
+  docker run --rm -it \
+    --name phoenixd \
+    -v "${BITSTACK_NODE_HOME}/.phoenix:/data" \
+    --network "${BITSTACK_STACK_NAME}_btc" \
+    "local/phoenixd:${phoenixd_version}"
 }
 
 
