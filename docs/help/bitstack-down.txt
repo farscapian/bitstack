@@ -1,15 +1,16 @@
-bitstack down -- Stop bitcoind, electrs, and tor
+bitstack down -- Stop everything bitstack runs
 
-Stops bitcoind, electrs, and tor. Node data and the onion address are kept, so
-'bitstack up' resumes where it left off. Safe to rerun.
+Stops phoenixd, clightning, electrs, tor, and bitcoind, in that order. Node and
+wallet data and the onion address are kept. Safe to rerun.
+
+'bitstack up' starts bitcoind, electrs, and tor again. Start the Lightning nodes
+with 'bitstack clightning up' and 'bitstack phoenixd up'.
 
 Usage:
   bitstack down
 
-To stop only electrs and tor, use:
+To stop a single service, use its own command, for example:
   bitstack electrs down
-
-If clightning or phoenixd is running, stop it first.
 
 To delete node data as well, use:
   bitstack reset

@@ -6,9 +6,9 @@ onion endpoint on docker swarm, plus the wallets and apps that use them.
 Commands:
 
   up                  Deploy bitcoind, electrs, and tor
-  down                Stop them; node data is kept
-  restart             Stop and redeploy them
-  reset               Stop them and DELETE all node data
+  down                Stop everything, including Lightning nodes; data is kept
+  restart             Stop and redeploy bitcoind, electrs, and tor
+  reset               Stop bitcoind, electrs, and tor; DELETE all node data
   info                Show sync, connection, and indexing status
   bitcoind            Manage bitcoind alone; show its logs or config
   bitcoin-cli         Run bitcoin-cli against the running node

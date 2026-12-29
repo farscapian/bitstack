@@ -312,30 +312,36 @@ bitstack_remove_bitcoind() {
     || warn "Timed out waiting for the '${BITSTACK_NETWORK_NAME}' network to fully terminate; check: docker network ls"
 }
 
-# Shared by cmd_down and cmd_reset. Checks first, so that a refusal leaves
-# everything running.
+# Stops what 'bitstack up' deploys. Shared by cmd_down, cmd_restart and
+# cmd_reset. Checks first, so that a refusal leaves everything running.
 bitstack_do_down() {
   bitstack_require_network_unused clightning phoenixd
   bitstack_remove_electrum
   bitstack_remove_bitcoind
 }
 
+# Stops every bitstack stack, dependents first: phoenixd needs electrs, and
+# everything needs bitcoind and its network.
 cmd_down() {
   help_requested "${1:-}" && { help_down; return 0; }
   (( $# == 0 )) || err "bitstack down: unexpected argument: $1 (see: bitstack down help)"
 
   bitstack_require_node_user
+  bitstack_remove_stack "${BITSTACK_PHOENIXD_STACK_NAME}"
+  bitstack_remove_stack "${BITSTACK_CLN_STACK_NAME}"
   bitstack_do_down
-  ok "bitcoind, electrs, and tor stopped. Node data was left in place."
+  ok "All bitstack stacks stopped. Node and wallet data was left in place."
 }
 
-# 'bitstack down' followed by 'bitstack up'. Node data is left in place
-# (down doesn't touch it); up rebuilds/redeploys as usual.
+# Stops and redeploys what 'bitstack up' deploys; node data is left in place.
+# Not cmd_down: that would also stop clightning and phoenixd, which cmd_up does
+# not start again. bitstack_do_down refuses while either is up.
 cmd_restart() {
   help_requested "${1:-}" && { help_restart; return 0; }
   (( $# == 0 )) || err "bitstack restart: unexpected argument: $1 (see: bitstack restart help)"
 
-  cmd_down
+  bitstack_require_node_user
+  bitstack_do_down
   cmd_up
 }
 

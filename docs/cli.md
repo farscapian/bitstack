@@ -11,8 +11,10 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 | `clightning.yml` | `bitstack-cln` | lightningd | `bitstack clightning up` | bitcoind |
 | `phoenixd.yml` | `bitstack-phoenixd` | phoenixd | `bitstack phoenixd up` | electrum |
 
-- `bitstack up`/`down` handle the first two, in dependency order. The
-  Lightning nodes only ever start on their own command.
+- `bitstack up` deploys the first two, in dependency order. The Lightning nodes
+  only ever start on their own command.
+- `bitstack down` stops all four, dependents first. A new stack must be added to
+  `cmd_down`. `bitstack restart` and `reset` cover only the first two.
 - `bitcoind.yml` owns the overlay network `bitstack_btc`; the others join it as
   external. Swarm cannot remove a network in use, so the commands that stop
   bitcoind refuse to run while a stack they do not stop is attached.
@@ -33,8 +35,8 @@ One docker-swarm stack per file in [stacks/](../stacks/):
   `<name>-cli` (`bitcoin-cli`, `clightning-cli`, `phoenix-cli`).
 - Commands that deploy a stack first start what it needs, if its container is
   not running (`bitstack_ensure_bitcoind`, `bitstack_ensure_electrs`). Running
-  dependencies are left alone, never upgraded or restarted. Stopping does not
-  cascade.
+  dependencies are left alone, never upgraded or restarted. Stopping a single
+  service does not cascade.
 - The files take their variables from the environment (listed at the top of
   each); `bitstack.sh` sets them and builds the images first.
 
@@ -93,10 +95,13 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     they apply whatever `~/.bitcoin/bitcoin.conf` says. The electrs index
     lives in `~/.bitstack/electrs-db/bindex`; an index left by 0.11 or older
     in `~/.bitstack/electrs-db/bitcoin` is unused and can be deleted.
-  - `bitstack down` -- stop both stacks; node data is left in place
-  - `bitstack restart` -- `bitstack down` followed by `bitstack up`
-  - `bitstack reset` -- stop both stacks, remove `~/.bitstack/electrs-db`,
-    and DELETE `~/.bitcoin/*`. Requires two interactive confirmations
+  - `bitstack down` -- stop all stacks: phoenixd, clightning, electrum, then
+    bitcoind; node and wallet data is left in place
+  - `bitstack restart` -- stop the electrum and bitcoind stacks, then
+    `bitstack up`. Refuses to run while clightning or phoenixd is up, since
+    `up` would not start them again.
+  - `bitstack reset` -- stop the electrum and bitcoind stacks (refuses like
+    `restart`), remove `~/.bitstack/electrs-db`, and DELETE `~/.bitcoin/*`. Requires two interactive confirmations
     before deleting `blocks/`, `chainstate/`, or `wallets/` (or
     `-f/--force` to skip, for scripted use). Does NOT remove
     `~/.bitstack/onion` -- the onion address stays stable across resets.

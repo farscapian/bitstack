@@ -1,7 +1,9 @@
 bitstack restart -- Stop and redeploy bitcoind, electrs, and tor
 
-Runs 'bitstack down' and then 'bitstack up'. Node data and the onion address
-are kept. Use after editing ~/.bitcoin/bitcoin.conf.
+Node data and the onion address are kept. Use after editing
+~/.bitcoin/bitcoin.conf.
+
+If clightning or phoenixd is running, stop it first.
 
 Usage:
   bitstack restart

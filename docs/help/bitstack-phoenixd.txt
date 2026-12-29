@@ -23,4 +23,4 @@ Notes:
   The first run asks you to confirm before it creates a wallet.
   Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
   Control the node with 'bitstack phoenix-cli'.
-  Stop phoenixd before 'bitstack down', 'restart', or 'reset'.
+  Stop phoenixd before 'bitstack restart' or 'bitstack reset'.
