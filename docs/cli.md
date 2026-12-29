@@ -258,9 +258,14 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
   - `bitstack phoenixd` -- deploy ACINQ's phoenixd as its own swarm stack
     (`phoenixd.yml`), the same way as
     `bitstack clightning`: never started by `bitstack up`, and joined to the
-    bitcoind stack's overlay network. Requires the electrum stack running. Subcommands:
+    bitcoind stack's overlay network. Subcommands:
     `down`, `restart`, `logs [-f|--follow]`. `~/.phoenix` is mounted as its
     data dir and kept across `down`/`restart`.
+    - Starts bitcoind and/or the electrum stack first if their containers are
+      not running, and leaves running ones alone. It does not wait for electrs
+      to answer before deploying: phoenixd retries every few seconds, and opens
+      its API only once connected to electrs (hence the longer wait for the API
+      after a cold start). `down` stops only phoenixd.
     - No ports are published. The HTTP API listens on the container's
       loopback only; use `bitstack phoenix-cli`.
     - phoenixd writes `seed.dat` before showing its first-run prompts, and a

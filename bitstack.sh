@@ -1155,13 +1155,11 @@ INFO
 
 # Builds the local/phoenixd image if needed and deploys stacks/phoenixd.yml as
 # its own swarm stack on the bitcoind stack's overlay network, like
-# cmd_clightning_deploy. Never a side effect of 'bitstack up'.
+# cmd_clightning_deploy. Never a side effect of 'bitstack up', but starts
+# bitcoind and electrs itself if they are not running.
 cmd_phoenixd_deploy() {
   bitstack_require_node_user
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
-
-  bitstack_stack_exists "${BITSTACK_ELECTRUM_STACK_NAME}" \
-    || err "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' is not running -- run 'bitstack up' first (phoenixd needs a local electrs to talk to)."
 
   # Earlier versions ran phoenixd in the foreground as a container of this
   # name. Two instances must never share a wallet.
@@ -1169,6 +1167,21 @@ cmd_phoenixd_deploy() {
     || err "phoenixd is already running outside the stack -- stop it first: docker stop phoenixd"
 
   bitstack_confirm_phoenixd_wallet
+
+  # Running dependencies are left alone, so starting phoenixd never upgrades or
+  # restarts them. phoenixd retries electrs until it answers but opens its API
+  # only then, so allow time for a cold start.
+  local api_timeout=60
+  if [[ -z "$(bitstack_bitcoind_container)" ]]; then
+    info "phoenixd needs bitcoind, which is not running -- starting it"
+    bitstack_deploy_bitcoind
+    api_timeout=300
+  fi
+  if [[ -z "$(bitstack_electrs_container)" ]]; then
+    info "phoenixd needs electrs, which is not running -- starting it"
+    bitstack_deploy_electrum
+    api_timeout=300
+  fi
 
   local phoenixd_tag phoenixd_version image_version
   phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
@@ -1193,8 +1206,8 @@ cmd_phoenixd_deploy() {
 
   ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' deployed."
 
-  info "Waiting for phoenixd's API to come up"
-  if bitstack_wait_phoenixd_api 60; then
+  info "Waiting for phoenixd to connect to electrs (up to ${api_timeout}s)"
+  if bitstack_wait_phoenixd_api "${api_timeout}"; then
     cat <<INFO
 
 Stack:  docker stack services ${BITSTACK_PHOENIXD_STACK_NAME}
@@ -1204,7 +1217,8 @@ Backup: ${BITSTACK_PHOENIXD_DIR}/seed.dat
 
 INFO
   else
-    warn "phoenixd's API is not ready yet -- check: bitstack phoenixd logs -f"
+    warn "phoenixd is not ready yet. It keeps retrying until electrs answers, which can take a while if bitcoind or electrs is still syncing."
+    warn "Check: bitstack info, and bitstack phoenixd logs -f"
   fi
 }
 

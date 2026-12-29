@@ -1,18 +1,21 @@
 bitstack phoenixd -- Deploy and manage a phoenixd Lightning node
 
 Runs ACINQ's phoenixd against your own electrs, as a separate stack that
-'bitstack up' does not start. Requires electrs to be running.
+'bitstack up' does not start. Starts bitcoind and electrs first if they are not
+running.
 
 Usage:
   bitstack phoenixd [command]
 
 Commands:
-  (none)          Deploy the node; safe to rerun
+  (none)          Deploy the node, and bitcoind and electrs if needed; safe to
+                  rerun
   down            Stop the node; its data is kept
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them
 
 Notes:
+  phoenixd is not usable until bitcoind and electrs have synced.
   The first run asks you to confirm before it creates a wallet.
   Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
   Control the node with 'bitstack phoenix-cli'.
