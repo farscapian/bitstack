@@ -1,7 +1,7 @@
 bitstack phoenixd -- Deploy and manage a phoenixd Lightning node
 
 Runs ACINQ's phoenixd against your own electrs, as a separate stack that
-'bitstack up' does not start. Requires the main stack to be running.
+'bitstack up' does not start. Requires electrs to be running.
 
 Usage:
   bitstack phoenixd [command]

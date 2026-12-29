@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # setup.sh
-# One-time (re-runnable) dependency installer for the bitstack bitcoind +
-# electrs docker-swarm stack. Ubuntu 26.04 (resolute).
+# One-time (re-runnable) dependency installer for the bitstack
+# docker-swarm stacks. Ubuntu 26.04 (resolute).
 #
 #   1) apt prerequisites
 #   2) symlink bitstack.sh to /usr/local/bin/bitstack (bare 'bitstack' command)
@@ -50,7 +50,8 @@ main() {
 
   bitstack_require_node_user
   [[ "$(dpkg --print-architecture)" == amd64 ]] || err "This script assumes amd64."
-  bitstack_require_siblings "${SCRIPT_DIR}"
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_BITCOIND_SIBLINGS
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_ELECTRUM_SIBLINGS
 
   # ---------------------------------------------------------------- prereqs
   info "Installing prerequisites"
@@ -95,7 +96,7 @@ https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_C
   ok "Setup complete."
   cat <<INFO
 
-Next:    bitstack up        deploy the bitcoind + electrs stack
+Next:    bitstack up        deploy bitcoind, electrs, and tor
 Wallet:  bitstack sparrow   installs Sparrow on first run, then launches it
 
 INFO

@@ -1,12 +1,20 @@
-bitstack bitcoind -- Show bitcoind logs or configuration
+bitstack bitcoind -- Deploy and manage bitcoind
+
+Runs bitcoind as its own stack. 'bitstack up' deploys it together with electrs.
 
 Usage:
   bitstack bitcoind <command>
 
 Commands:
+  up            Deploy bitcoind only; safe to rerun
+  down          Stop bitcoind; node data is kept
+  restart       Stop and redeploy bitcoind
   logs [-f]     Show logs; -f, --follow streams them
   config        Print the node's bitcoin.conf
 
 Examples:
   bitstack bitcoind logs -f
   bitstack bitcoind config
+
+Note: the other stacks use bitcoind's network, so stop electrs, clightning, and
+phoenixd before 'down' or 'restart'.

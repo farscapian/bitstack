@@ -3,7 +3,7 @@
 #
 # Sourced by both entry points; not meant to be executed directly. Callers must
 # set BITSTACK_ROOT (the repo root; app_config/ under it holds the sibling
-# Dockerfiles/conf, btc-stack.yml lives directly under it) before sourcing.
+# Dockerfiles/conf, stacks/ the swarm stack files) before sourcing.
 #
 # shellcheck shell=bash
 
@@ -19,14 +19,14 @@ BITSTACK_ELECTRS_DB_DIR="${BITSTACK_DATA_DIR}/electrs-db"
 BITSTACK_ONION_DIR="${BITSTACK_DATA_DIR}/onion"
 BITSTACK_CLIGHTNING_DIR="${BITSTACK_DATA_DIR}/clightning"     # bind-mounted into the lightningd container
 BITSTACK_PHOENIXD_DIR="${BITSTACK_NODE_HOME}/.phoenix"       # bind-mounted into the phoenixd container
-BITSTACK_STACK_NAME="bitstack"
-# 'bitstack clightning' deploys its own separate swarm stack (see
-# cln-stack.yml) -- not part of BITSTACK_STACK_NAME -- so it starts only on
-# that explicit command and 'bitstack clightning down' never touches
-# bitcoind/electrs/tor.
-BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"
-# Likewise for 'bitstack phoenixd' (see phoenixd-stack.yml).
-BITSTACK_PHOENIXD_STACK_NAME="${BITSTACK_STACK_NAME}-phoenixd"
+# One swarm stack per file in stacks/. The bitcoind stack has the bare name: it
+# owns the overlay network (bitstack_btc) that the others join as external, so
+# it must be deployed first and removed last.
+BITSTACK_STACK_NAME="bitstack"                                  # stacks/bitcoind.yml
+BITSTACK_ELECTRUM_STACK_NAME="${BITSTACK_STACK_NAME}-electrum"  # stacks/electrum.yml
+BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"            # stacks/clightning.yml
+BITSTACK_PHOENIXD_STACK_NAME="${BITSTACK_STACK_NAME}-phoenixd"  # stacks/phoenixd.yml
+BITSTACK_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_BISQ_DIR="/opt/bisq"
 # Canonical, independent-of-GitHub source for Bisq's release-signing public
@@ -59,14 +59,15 @@ BITSTACK_PHOENIXD_IMAGE_REVISION="2"
 # also invalidates docker's cached apt layer).
 BITSTACK_TOR_IMAGE_VERSION="3"
 
-BITSTACK_SIBLINGS=(app_config/bitcoind.Dockerfile app_config/electrs.Dockerfile app_config/tor.Dockerfile app_config/torrc app_config/tor-entrypoint.sh btc-stack.yml app_config/bitcoin.conf app_config/sparrow-config.json)
-# Checked only by 'bitstack clightning', not 'bitstack up' -- this stack has
-# its own opt-in siblings list so the main stack's precondition never
-# depends on files it doesn't use.
-BITSTACK_CLN_SIBLINGS=(app_config/clightning.Dockerfile cln-stack.yml)
-# Same, for 'bitstack phoenixd'.
+# Files each stack (or app) needs, checked only by the commands that use them.
 # shellcheck disable=SC2034  # used by name in bitstack_require_siblings
-BITSTACK_PHOENIXD_SIBLINGS=(app_config/phoenixd.Dockerfile app_config/phoenixd-entrypoint.sh phoenixd-stack.yml)
+{
+  BITSTACK_BITCOIND_SIBLINGS=(stacks/bitcoind.yml app_config/bitcoind.Dockerfile app_config/bitcoin.conf)
+  BITSTACK_ELECTRUM_SIBLINGS=(stacks/electrum.yml app_config/electrs.Dockerfile app_config/tor.Dockerfile app_config/torrc app_config/tor-entrypoint.sh)
+  BITSTACK_CLN_SIBLINGS=(stacks/clightning.yml app_config/clightning.Dockerfile)
+  BITSTACK_PHOENIXD_SIBLINGS=(stacks/phoenixd.yml app_config/phoenixd.Dockerfile app_config/phoenixd-entrypoint.sh)
+  BITSTACK_SPARROW_SIBLINGS=(app_config/sparrow-config.json)
+}
 
 # Fail unless invoked as BITSTACK_NODE_USER (setup.sh still needs sudo for
 # apt; docker itself is run bare, see bitstack_require_docker_group), but
@@ -95,11 +96,10 @@ bitstack_require_docker_group() {
   }
 }
 
-# $2 names the array of relative paths to check (default: BITSTACK_SIBLINGS)
-# -- e.g. BITSTACK_CLN_SIBLINGS for 'bitstack clightning', which must not be
-# required by 'bitstack up'.
+# Fail unless every file in the array named $2 (one of the BITSTACK_*_SIBLINGS
+# above) exists under directory $1.
 bitstack_require_siblings() {
-  local dir="$1" arr_name="${2:-BITSTACK_SIBLINGS}" f missing=()
+  local dir="$1" arr_name="$2" f missing=()
   local -n arr_ref="${arr_name}"
   for f in "${arr_ref[@]}"; do
     [[ -f "${dir}/${f}" ]] || missing+=("$f")
@@ -168,57 +168,24 @@ bitstack_app_current() {
   return 1
 }
 
+# True if swarm stack $1 is deployed.
 bitstack_stack_exists() {
-  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_STACK_NAME}"
+  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "$1"
 }
 
-bitstack_cln_stack_exists() {
-  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_CLN_STACK_NAME}"
-}
-
-bitstack_phoenixd_stack_exists() {
-  docker stack ls --format '{{.Name}}' 2>/dev/null | grep -qx "${BITSTACK_PHOENIXD_STACK_NAME}"
-}
-
-# Container ID of the running bitcoind swarm task, or empty if none.
-bitstack_bitcoind_container() {
+# Container ID of the running task of service $2 in stack $1, or empty if none.
+bitstack_service_container() {
   docker ps \
-    --filter "label=com.docker.swarm.service.name=${BITSTACK_STACK_NAME}_bitcoind" \
+    --filter "label=com.docker.swarm.service.name=$1_$2" \
     --filter "status=running" \
     --format '{{.ID}}' | head -n1
 }
 
-# Container ID of the running electrs swarm task, or empty if none.
-bitstack_electrs_container() {
-  docker ps \
-    --filter "label=com.docker.swarm.service.name=${BITSTACK_STACK_NAME}_electrs" \
-    --filter "status=running" \
-    --format '{{.ID}}' | head -n1
-}
-
-# Container ID of the running lightningd swarm task, or empty if none.
-bitstack_clightning_container() {
-  docker ps \
-    --filter "label=com.docker.swarm.service.name=${BITSTACK_CLN_STACK_NAME}_lightningd" \
-    --filter "status=running" \
-    --format '{{.ID}}' | head -n1
-}
-
-# Container ID of the running phoenixd swarm task, or empty if none.
-bitstack_phoenixd_container() {
-  docker ps \
-    --filter "label=com.docker.swarm.service.name=${BITSTACK_PHOENIXD_STACK_NAME}_phoenixd" \
-    --filter "status=running" \
-    --format '{{.ID}}' | head -n1
-}
-
-# Container ID of the running tor swarm task, or empty if none.
-bitstack_onion_container() {
-  docker ps \
-    --filter "label=com.docker.swarm.service.name=${BITSTACK_STACK_NAME}_tor" \
-    --filter "status=running" \
-    --format '{{.ID}}' | head -n1
-}
+bitstack_bitcoind_container()   { bitstack_service_container "${BITSTACK_STACK_NAME}" bitcoind; }
+bitstack_electrs_container()    { bitstack_service_container "${BITSTACK_ELECTRUM_STACK_NAME}" electrs; }
+bitstack_onion_container()      { bitstack_service_container "${BITSTACK_ELECTRUM_STACK_NAME}" tor; }
+bitstack_clightning_container() { bitstack_service_container "${BITSTACK_CLN_STACK_NAME}" lightningd; }
+bitstack_phoenixd_container()   { bitstack_service_container "${BITSTACK_PHOENIXD_STACK_NAME}" phoenixd; }
 
 # Onion hostname the tor service is currently publishing, or a nonzero return
 # if the service isn't running or hasn't published a hidden service yet.
@@ -301,43 +268,13 @@ bitstack_electrs_local_reachable() {
   timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/50001' 2>/dev/null
 }
 
-# Wait (best-effort) for every service in the stack's namespace to disappear
-# after 'docker stack rm', so a caller that deletes volumes/data next does not
-# race a still-terminating container.
+# Wait after 'docker stack rm' until stack $1 is fully stopped. Its services
+# disappear first, while their containers may still be shutting down and
+# holding ports, databases, or a wallet that a redeploy would open again.
 bitstack_wait_stack_gone() {
-  local timeout="${1:-120}" waited=0
-  while docker service ls \
-      --filter "label=com.docker.stack.namespace=${BITSTACK_STACK_NAME}" \
-      --format '{{.Name}}' 2>/dev/null | grep -q .; do
-    ((waited >= timeout)) && return 1
-    sleep 2
-    ((waited += 2))
-  done
-  return 0
-}
-
-# Same as bitstack_wait_stack_gone, for the separate 'bitstack clightning'
-# stack namespace. No network-teardown counterpart is needed here -- unlike
-# the main stack, cln-stack.yml joins the btc network as external rather
-# than owning it, so tearing this stack down never deletes a network.
-bitstack_wait_cln_stack_gone() {
-  local timeout="${1:-120}" waited=0
-  while docker service ls \
-      --filter "label=com.docker.stack.namespace=${BITSTACK_CLN_STACK_NAME}" \
-      --format '{{.Name}}' 2>/dev/null | grep -q .; do
-    ((waited >= timeout)) && return 1
-    sleep 2
-    ((waited += 2))
-  done
-  return 0
-}
-
-# Wait for the phoenixd container itself to exit after 'docker stack rm'. The
-# service disappears first, while its container may still be shutting down, and
-# a second phoenixd must not start on the same wallet until it is gone.
-bitstack_wait_phoenixd_gone() {
-  local timeout="${1:-60}" waited=0
-  while bitstack_phoenixd_stack_exists || [[ -n "$(bitstack_phoenixd_container)" ]]; do
+  local stack="$1" timeout="${2:-120}" waited=0
+  while bitstack_stack_exists "${stack}" \
+      || docker ps --filter "label=com.docker.stack.namespace=${stack}" --format '{{.ID}}' 2>/dev/null | grep -q .; do
     ((waited >= timeout)) && return 1
     sleep 1
     ((waited += 1))
@@ -354,7 +291,7 @@ bitstack_wait_phoenixd_gone() {
 # 'docker stack deploy'.
 bitstack_wait_network_gone() {
   local timeout="${1:-60}" waited=0
-  while docker network inspect "${BITSTACK_STACK_NAME}_btc" >/dev/null 2>&1; do
+  while docker network inspect "${BITSTACK_NETWORK_NAME}" >/dev/null 2>&1; do
     ((waited >= timeout)) && return 1
     sleep 1
     ((waited += 1))

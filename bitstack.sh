@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# bitstack.sh -- control the bitcoind + electrs docker-swarm stack.
+# bitstack.sh -- control the docker-swarm stacks in stacks/.
 #
-# Commands: up / down / reset. See docs/help/bitstack.txt (or run 'bitstack'
+# See docs/help/bitstack.txt (or run 'bitstack'
 # with no arguments) for the command catalog. First-time dependency install
 # (docker itself, plus adding this user to the docker group) is ./setup.sh,
 # not this script -- but initializing the single-node swarm is main()'s job
@@ -82,25 +82,20 @@ bitstack_help_topic() {
   esac
 }
 
-# Deploy is idempotent: 'docker stack deploy' converges the running stack to
-# match btc-stack.yml without discarding ~/.bitcoin, ~/.bitstack/electrs-db,
-# or ~/.bitstack/onion.
-cmd_up() {
-  help_requested "${1:-}" && { help_up; return 0; }
-  (( $# == 0 )) || err "bitstack up: unexpected argument: $1 (see: bitstack up help)"
+# The deploy functions below are idempotent: 'docker stack deploy' converges
+# the running stack to match its file in stacks/ without discarding data.
 
-  bitstack_require_node_user
-  bitstack_require_siblings "${SCRIPT_DIR}"
+# Builds local/bitcoind if needed and deploys stacks/bitcoind.yml.
+bitstack_deploy_bitcoind() {
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_BITCOIND_SIBLINGS
 
   local node_uid node_gid
   node_uid="$(id -u "${BITSTACK_NODE_USER}")"
   node_gid="$(id -g "${BITSTACK_NODE_USER}")"
 
-  local bitcoin_tag bitcoin_version electrs_version tor_version
+  local bitcoin_tag bitcoin_version
   bitcoin_tag="$(bitstack_latest_tag bitcoin/bitcoin "v${BITSTACK_BITCOIN_FALLBACK}")"
   bitcoin_version="${bitcoin_tag#v}"
-  electrs_version="$(bitstack_latest_tag romanz/electrs "${BITSTACK_ELECTRS_FALLBACK}")"
-  tor_version="${BITSTACK_TOR_IMAGE_VERSION}"
 
   # --pull: build on the current base image, not a stale local copy.
   bitstack_ensure_image "local/bitcoind:${bitcoin_version}" \
@@ -109,6 +104,69 @@ cmd_up() {
       --build-arg UID="${node_uid}" --build-arg GID="${node_gid}" \
       -t "local/bitcoind:${bitcoin_version}" \
       -f "${SCRIPT_DIR}/app_config/bitcoind.Dockerfile" "${SCRIPT_DIR}/app_config"
+
+  info "Preparing ${BITSTACK_BITCOIN_DIR}"
+  mkdir -p "${BITSTACK_BITCOIN_DIR}"
+  chown "${node_uid}:${node_gid}" "${BITSTACK_BITCOIN_DIR}"
+  if [[ ! -f "${BITSTACK_BITCOIN_DIR}/bitcoin.conf" ]]; then
+    install -o "${node_uid}" -g "${node_gid}" -m 0644 \
+      "${SCRIPT_DIR}/app_config/bitcoin.conf" "${BITSTACK_BITCOIN_DIR}/bitcoin.conf"
+  fi
+
+  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version})"
+  BITCOIN_VERSION="${bitcoin_version}" \
+    BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
+    docker stack deploy --resolve-image never \
+    -c "${SCRIPT_DIR}/stacks/bitcoind.yml" "${BITSTACK_STACK_NAME}"
+
+  ok "Stack '${BITSTACK_STACK_NAME}' deployed."
+  cat <<INFO
+
+Stack:    docker stack services ${BITSTACK_STACK_NAME}
+Logs:     bitstack bitcoind logs -f
+Status:   bitstack info
+
+INFO
+}
+
+# electrs and tor used to be part of the bitcoind stack. Remove them from a
+# deployment that still has them there: they would hold port 50001, the index,
+# and the onion key that stacks/electrum.yml uses. bitcoind keeps running.
+bitstack_remove_combined_electrum() {
+  local service old=()
+  for service in electrs tor; do
+    docker service inspect "${BITSTACK_STACK_NAME}_${service}" >/dev/null 2>&1 || continue
+    old+=("${service}")
+  done
+  (( ${#old[@]} > 0 )) || return 0
+
+  info "Removing ${old[*]} from stack '${BITSTACK_STACK_NAME}' (now in stack '${BITSTACK_ELECTRUM_STACK_NAME}')"
+  docker service rm "${old[@]/#/${BITSTACK_STACK_NAME}_}" >/dev/null
+  local waited=0
+  for service in "${old[@]}"; do
+    while [[ -n "$(bitstack_service_container "${BITSTACK_STACK_NAME}" "${service}")" ]]; do
+      (( waited < 60 )) || err "Timed out waiting for the old ${service} container to stop -- check 'docker ps', then try again."
+      sleep 1
+      (( waited += 1 ))
+    done
+  done
+}
+
+# Builds local/electrs and local/tor if needed and deploys stacks/electrum.yml
+# on the bitcoind stack's overlay network.
+bitstack_deploy_electrum() {
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_ELECTRUM_SIBLINGS
+
+  bitstack_stack_exists "${BITSTACK_STACK_NAME}" \
+    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack bitcoind up' first (electrs needs a local bitcoind to talk to)."
+
+  local node_uid node_gid
+  node_uid="$(id -u "${BITSTACK_NODE_USER}")"
+  node_gid="$(id -g "${BITSTACK_NODE_USER}")"
+
+  local electrs_version tor_version
+  electrs_version="$(bitstack_latest_tag romanz/electrs "${BITSTACK_ELECTRS_FALLBACK}")"
+  tor_version="${BITSTACK_TOR_IMAGE_VERSION}"
 
   bitstack_ensure_image "local/electrs:${electrs_version}" \
     docker build --pull \
@@ -123,14 +181,6 @@ cmd_up() {
       -t "local/tor:${tor_version}" \
       -f "${SCRIPT_DIR}/app_config/tor.Dockerfile" "${SCRIPT_DIR}/app_config"
 
-  info "Preparing ${BITSTACK_BITCOIN_DIR}"
-  mkdir -p "${BITSTACK_BITCOIN_DIR}"
-  chown "${node_uid}:${node_gid}" "${BITSTACK_BITCOIN_DIR}"
-  if [[ ! -f "${BITSTACK_BITCOIN_DIR}/bitcoin.conf" ]]; then
-    install -o "${node_uid}" -g "${node_gid}" -m 0644 \
-      "${SCRIPT_DIR}/app_config/bitcoin.conf" "${BITSTACK_BITCOIN_DIR}/bitcoin.conf"
-  fi
-
   # Host bind mounts, not docker volumes, for electrs' index and the tor
   # hidden-service key material -- pre-created and owned by the node user
   # (matching electrs' in-container UID, set via build args above) so
@@ -142,17 +192,19 @@ cmd_up() {
   mkdir -p "${BITSTACK_ELECTRS_DB_DIR}" "${BITSTACK_ONION_DIR}"
   chown "${node_uid}:${node_gid}" "${BITSTACK_ELECTRS_DB_DIR}" "${BITSTACK_ONION_DIR}"
 
-  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version}, electrs ${electrs_version})"
-  BITCOIN_VERSION="${bitcoin_version}" \
-    ELECTRS_VERSION="${electrs_version}" \
+  bitstack_remove_combined_electrum
+
+  info "Deploying stack '${BITSTACK_ELECTRUM_STACK_NAME}' (electrs ${electrs_version}, tor)"
+  ELECTRS_VERSION="${electrs_version}" \
     TOR_VERSION="${tor_version}" \
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
     ELECTRS_DB_DIR="${BITSTACK_ELECTRS_DB_DIR}" \
     ONION_DIR="${BITSTACK_ONION_DIR}" \
+    BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
-    -c "${SCRIPT_DIR}/btc-stack.yml" "${BITSTACK_STACK_NAME}"
+    -c "${SCRIPT_DIR}/stacks/electrum.yml" "${BITSTACK_ELECTRUM_STACK_NAME}"
 
-  ok "Stack '${BITSTACK_STACK_NAME}' deployed."
+  ok "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' deployed."
 
   info "Waiting for the Tor hidden service to publish (first run generates a key; can take up to a minute)"
   # The onion address is sensitive: cache it for 'bitstack sparrow', but never
@@ -162,16 +214,15 @@ cmd_up() {
     printf '%s\n' "${onion_host}" > "${BITSTACK_ONION_FILE}"
     onion_line="published -- run 'bitstack electrs show' to print the address"
   else
-    warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_STACK_NAME}_tor"
+    warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_ELECTRUM_STACK_NAME}_tor"
     onion_line="pending -- run 'bitstack electrs show' once the tor service is up"
   fi
 
   cat <<INFO
 
-Stack:    docker stack services ${BITSTACK_STACK_NAME}
-Logs:     docker service logs -f ${BITSTACK_STACK_NAME}_bitcoind
-          docker service logs -f ${BITSTACK_STACK_NAME}_electrs
-          docker service logs -f ${BITSTACK_STACK_NAME}_tor
+Stack:    docker stack services ${BITSTACK_ELECTRUM_STACK_NAME}
+Logs:     bitstack electrs logs -f
+          docker service logs -f ${BITSTACK_ELECTRUM_STACK_NAME}_tor
 Electrum: tcp://127.0.0.1:50001  (Private Electrum, SSL off)
 Onion:    ${onion_line}
 Wallet:   bitstack sparrow   (installs Sparrow on first run; auto: local when co-resident with electrs, else onion)
@@ -179,25 +230,68 @@ Wallet:   bitstack sparrow   (installs Sparrow on first run; auto: local when co
 INFO
 }
 
-# Shared by cmd_down and cmd_reset. Idempotent: fine to call with no stack up.
-bitstack_do_down() {
-  if ! bitstack_stack_exists; then
-    info "Stack '${BITSTACK_STACK_NAME}' is not running."
+# Deploys the bitcoind and electrum stacks. clightning and phoenixd have their
+# own commands and are never started from here.
+cmd_up() {
+  help_requested "${1:-}" && { help_up; return 0; }
+  (( $# == 0 )) || err "bitstack up: unexpected argument: $1 (see: bitstack up help)"
+
+  bitstack_require_node_user
+  bitstack_deploy_bitcoind
+  bitstack_deploy_electrum
+}
+
+# Swarm refuses to remove the shared network while a stack is attached to it,
+# which would fail 'docker stack rm' halfway through. Takes the names of the
+# commands whose stacks to check.
+bitstack_require_network_unused() {
+  bitstack_stack_exists "${BITSTACK_STACK_NAME}" || return 0
+  local command stack
+  for command in "$@"; do
+    case "$command" in
+      electrs)    stack="${BITSTACK_ELECTRUM_STACK_NAME}" ;;
+      clightning) stack="${BITSTACK_CLN_STACK_NAME}" ;;
+      phoenixd)   stack="${BITSTACK_PHOENIXD_STACK_NAME}" ;;
+    esac
+    ! bitstack_stack_exists "$stack" \
+      || err "${command} is using bitcoind's network -- run 'bitstack ${command} down' first."
+  done
+}
+
+# Stops stack $1. Idempotent: fine to call when it is not up.
+bitstack_remove_stack() {
+  local stack="$1"
+  if ! bitstack_stack_exists "$stack"; then
+    info "Stack '${stack}' is not running."
     return 0
   fi
-  # Swarm refuses to remove the shared network while phoenixd is attached,
-  # which would fail this halfway through.
-  ! bitstack_phoenixd_stack_exists \
-    || err "phoenixd is using this stack -- run 'bitstack phoenixd down' first."
-  info "Stopping stack '${BITSTACK_STACK_NAME}'"
-  docker stack rm "${BITSTACK_STACK_NAME}"
-  bitstack_wait_stack_gone 120 \
-    || warn "Timed out waiting for '${BITSTACK_STACK_NAME}' services to fully terminate; check: docker service ls"
+  info "Stopping stack '${stack}'"
+  docker stack rm "$stack"
+  bitstack_wait_stack_gone "$stack" 120 \
+    || err "Timed out waiting for stack '${stack}' to stop -- check 'docker ps', then try again."
+}
+
+bitstack_remove_electrum() {
+  bitstack_remove_combined_electrum
+  bitstack_remove_stack "${BITSTACK_ELECTRUM_STACK_NAME}"
+}
+
+# Callers must have run bitstack_require_network_unused.
+bitstack_remove_bitcoind() {
+  bitstack_remove_stack "${BITSTACK_STACK_NAME}"
   # Network teardown lags service removal -- redeploying (e.g. 'bitstack
   # restart') before it finishes can race 'docker stack deploy' and fail
   # with "network ... not found" (see bitstack_wait_network_gone).
   bitstack_wait_network_gone 60 \
-    || warn "Timed out waiting for the '${BITSTACK_STACK_NAME}_btc' network to fully terminate; check: docker network ls"
+    || warn "Timed out waiting for the '${BITSTACK_NETWORK_NAME}' network to fully terminate; check: docker network ls"
+}
+
+# Shared by cmd_down and cmd_reset. Checks first, so that a refusal leaves
+# everything running.
+bitstack_do_down() {
+  bitstack_require_network_unused clightning phoenixd
+  bitstack_remove_electrum
+  bitstack_remove_bitcoind
 }
 
 cmd_down() {
@@ -206,7 +300,7 @@ cmd_down() {
 
   bitstack_require_node_user
   bitstack_do_down
-  ok "Stack '${BITSTACK_STACK_NAME}' stopped. Node data under ${BITSTACK_BITCOIN_DIR} was left in place."
+  ok "bitcoind, electrs, and tor stopped. Node data was left in place."
 }
 
 # 'bitstack down' followed by 'bitstack up'. Node data is left in place
@@ -298,7 +392,7 @@ cmd_reset() {
 # for, only -i for stdin passthrough (e.g. 'bitcoin-cli -stdin').
 cmd_bitcoin_cli() {
   bitstack_require_node_user
-  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_stack_exists "${BITSTACK_STACK_NAME}" || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
   command -v jq >/dev/null 2>&1 || err "jq is required to format bitcoin-cli's JSON output -- run ./setup.sh first."
 
   local container
@@ -414,7 +508,7 @@ bitstack_info_electrs() {
   local container last height=""
   container="$(bitstack_electrs_container)"
   if [[ -z "$container" ]]; then
-    bitstack_info_row Status "not running (check: docker service ps ${BITSTACK_STACK_NAME}_electrs)"
+    bitstack_info_row Status "not running (start: bitstack electrs up; check: docker service ps ${BITSTACK_ELECTRUM_STACK_NAME}_electrs)"
     return 0
   fi
   bitstack_info_row Status "running"
@@ -447,7 +541,7 @@ bitstack_info_electrs() {
 bitstack_info_tor() {
   printf '\ntor\n'
   if [[ -z "$(bitstack_onion_container)" ]]; then
-    bitstack_info_row Status "not running (check: docker service ps ${BITSTACK_STACK_NAME}_tor)"
+    bitstack_info_row Status "not running (start: bitstack electrs up; check: docker service ps ${BITSTACK_ELECTRUM_STACK_NAME}_tor)"
     return 0
   fi
   bitstack_info_row Status "running"
@@ -463,7 +557,7 @@ cmd_info() {
   (( $# == 0 )) || err "bitstack info: unexpected argument: $1 (see: bitstack info help)"
 
   bitstack_require_node_user
-  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_stack_exists "${BITSTACK_STACK_NAME}" || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
   command -v jq >/dev/null 2>&1 || err "jq is required to read node status -- run ./setup.sh first."
 
   local INFO_BLOCKS INFO_SYNCED
@@ -472,16 +566,39 @@ cmd_info() {
   bitstack_info_tor
 }
 
-# Prints (or, with -f/--follow, streams) '<service>'s docker service logs --
-# shared by 'bitstack bitcoind logs' and 'bitstack electrs logs'.
+# Prints (or, if $3 is 1, streams) the logs of service $2 in stack $1. $4 is
+# the command that deploys it.
 bitstack_service_logs() {
-  local service="$1" follow="$2"
-  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
-  if (( follow )); then
-    docker service logs -f "${BITSTACK_STACK_NAME}_${service}"
-  else
-    docker service logs "${BITSTACK_STACK_NAME}_${service}"
-  fi
+  local stack="$1" service="$2" follow="$3" deploy="$4" opts=()
+  bitstack_stack_exists "$stack" || err "Stack '${stack}' is not running -- run '${deploy}' first."
+  (( ! follow )) || opts=(-f)
+  docker service logs "${opts[@]}" "${stack}_${service}"
+}
+
+cmd_bitcoind_up() {
+  help_requested "${1:-}" && { help_bitcoind; return 0; }
+  (( $# == 0 )) || err "bitstack bitcoind up: unexpected argument: $1 (see: bitstack bitcoind help)"
+
+  bitstack_require_node_user
+  bitstack_deploy_bitcoind
+}
+
+cmd_bitcoind_down() {
+  help_requested "${1:-}" && { help_bitcoind; return 0; }
+  (( $# == 0 )) || err "bitstack bitcoind down: unexpected argument: $1 (see: bitstack bitcoind help)"
+
+  bitstack_require_node_user
+  bitstack_require_network_unused electrs clightning phoenixd
+  bitstack_remove_bitcoind
+  ok "Stack '${BITSTACK_STACK_NAME}' stopped. Node data under ${BITSTACK_BITCOIN_DIR} was left in place."
+}
+
+cmd_bitcoind_restart() {
+  help_requested "${1:-}" && { help_bitcoind; return 0; }
+  (( $# == 0 )) || err "bitstack bitcoind restart: unexpected argument: $1 (see: bitstack bitcoind help)"
+
+  cmd_bitcoind_down
+  cmd_bitcoind_up
 }
 
 cmd_bitcoind_logs() {
@@ -495,7 +612,7 @@ cmd_bitcoind_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs bitcoind "${follow}"
+  bitstack_service_logs "${BITSTACK_STACK_NAME}" bitcoind "${follow}" "bitstack up"
 }
 
 cmd_bitcoind_config() {
@@ -511,6 +628,9 @@ cmd_bitcoind_config() {
 cmd_bitcoind() {
   case "${1:-}" in
     ""|help|-h|--help) help_bitcoind; return 0 ;;
+    up)     shift; cmd_bitcoind_up "$@" ;;
+    down)   shift; cmd_bitcoind_down "$@" ;;
+    restart) shift; cmd_bitcoind_restart "$@" ;;
     logs)   shift; cmd_bitcoind_logs "$@" ;;
     config) shift; cmd_bitcoind_config "$@" ;;
     *) err "bitstack bitcoind: unknown subcommand: $1 (see: bitstack bitcoind help)" ;;
@@ -522,7 +642,7 @@ cmd_bitcoind() {
 # reuses to touch ~/.bitstack/onion must already exist locally.
 bitstack_electrs_require_stack() {
   bitstack_require_node_user
-  bitstack_stack_exists || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_stack_exists "${BITSTACK_ELECTRUM_STACK_NAME}" || err "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' is not running -- run 'bitstack up' first."
   bitstack_image_present "local/tor:${BITSTACK_TOR_IMAGE_VERSION}" \
     || err "local/tor:${BITSTACK_TOR_IMAGE_VERSION} image not found -- run 'bitstack up' first."
 }
@@ -586,14 +706,14 @@ bitstack_electrs_rekey() {
   local mutator="$1"; shift
 
   info "Stopping tor service"
-  docker service scale "${BITSTACK_STACK_NAME}_tor=0" >/dev/null
-  bitstack_wait_service_idle "${BITSTACK_STACK_NAME}_tor" 60 \
-    || err "Timed out waiting for the tor service to stop -- check: docker service ps ${BITSTACK_STACK_NAME}_tor"
+  docker service scale "${BITSTACK_ELECTRUM_STACK_NAME}_tor=0" >/dev/null
+  bitstack_wait_service_idle "${BITSTACK_ELECTRUM_STACK_NAME}_tor" 60 \
+    || err "Timed out waiting for the tor service to stop -- check: docker service ps ${BITSTACK_ELECTRUM_STACK_NAME}_tor"
 
   "$mutator" "$@"
 
   info "Restarting tor service"
-  docker service scale "${BITSTACK_STACK_NAME}_tor=1" >/dev/null
+  docker service scale "${BITSTACK_ELECTRUM_STACK_NAME}_tor=1" >/dev/null
 
   info "Waiting for the new onion address to publish (can take up to a minute)"
   local onion_host
@@ -601,7 +721,7 @@ bitstack_electrs_rekey() {
     printf '%s\n' "${onion_host}" > "${BITSTACK_ONION_FILE}"
     ok "New onion address published -- run 'bitstack electrs show' to print it."
   else
-    warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_STACK_NAME}_tor"
+    warn "Tor hidden service not ready yet -- check: docker service logs -f ${BITSTACK_ELECTRUM_STACK_NAME}_tor"
     warn "Once it is up, run 'bitstack electrs show' to print the new address."
   fi
 }
@@ -644,6 +764,31 @@ cmd_electrs_set() {
   bitstack_electrs_rekey bitstack_electrs_write_key "$1"
 }
 
+cmd_electrs_up() {
+  help_requested "${1:-}" && { help_electrs; return 0; }
+  (( $# == 0 )) || err "bitstack electrs up: unexpected argument: $1 (see: bitstack electrs help)"
+
+  bitstack_require_node_user
+  bitstack_deploy_electrum
+}
+
+cmd_electrs_down() {
+  help_requested "${1:-}" && { help_electrs; return 0; }
+  (( $# == 0 )) || err "bitstack electrs down: unexpected argument: $1 (see: bitstack electrs help)"
+
+  bitstack_require_node_user
+  bitstack_remove_electrum
+  ok "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' stopped. The index and onion address were left in place."
+}
+
+cmd_electrs_restart() {
+  help_requested "${1:-}" && { help_electrs; return 0; }
+  (( $# == 0 )) || err "bitstack electrs restart: unexpected argument: $1 (see: bitstack electrs help)"
+
+  cmd_electrs_down
+  cmd_electrs_up
+}
+
 cmd_electrs_logs() {
   local follow=0
   while [[ $# -gt 0 ]]; do
@@ -655,7 +800,7 @@ cmd_electrs_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs electrs "${follow}"
+  bitstack_service_logs "${BITSTACK_ELECTRUM_STACK_NAME}" electrs "${follow}" "bitstack up"
 }
 
 # Shows the Tor onion address publishing electrs' Electrum RPC port,
@@ -685,6 +830,9 @@ cmd_electrs_show() {
 cmd_electrs() {
   case "${1:-}" in
     ""|help|-h|--help) help_electrs; return 0 ;;
+    up)     shift; cmd_electrs_up "$@" ;;
+    down)   shift; cmd_electrs_down "$@" ;;
+    restart) shift; cmd_electrs_restart "$@" ;;
     show) shift; cmd_electrs_show "$@" ;;
     rotate-onion) shift; cmd_electrs_rotate_onion "$@" ;;
     set)  shift; cmd_electrs_set "$@" ;;
@@ -764,7 +912,7 @@ bitstack_write_sparrow_theme() {
 bitstack_ensure_sparrow_installed() {
   bitstack_app_current "${BITSTACK_SPARROW_DIR}/bin/Sparrow" sparrowwallet/sparrow && return 0
 
-  bitstack_require_siblings "${SCRIPT_DIR}"
+  bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_SPARROW_SIBLINGS
   command -v jq >/dev/null 2>&1 || err "jq is required to configure Sparrow -- run ./setup.sh first."
 
   local node_uid node_gid
@@ -904,7 +1052,7 @@ bitstack_ensure_bitcoin_conf_bisq() {
   info "Enabling peerbloomfilters in ${conf} (required by Bisq's SPV wallet)"
   printf '\n# required by Bisq (SPV wallet bloom filtering)\npeerbloomfilters=1\n' >> "${conf}"
 
-  if bitstack_stack_exists; then
+  if bitstack_stack_exists "${BITSTACK_STACK_NAME}"; then
     warn "bitcoind is running with the old config -- run 'bitstack restart' to apply peerbloomfilters=1."
   fi
 }
@@ -962,7 +1110,7 @@ bitstack_ensure_bisq_installed() {
 # with it (see bitstack_ensure_bitcoin_conf_bisq), then launches it. Unlike
 # 'bitstack sparrow', this does NOT require the stack to be up -- Bisq talks
 # to bitcoind directly over the P2P port (8333, already published to the
-# host by btc-stack.yml) for its own SPV wallet, and runs its own trading
+# host by stacks/bitcoind.yml) for its own SPV wallet, and runs its own trading
 # network over its own bundled Tor client, so it has no dependency on
 # electrs at all. 'bitstack sparrow' still requires electrs running first;
 # that requirement is unchanged and unrelated to this command.
@@ -979,7 +1127,7 @@ cmd_bisq() {
 }
 
 # phoenixd's own first-run prompts need a terminal, which a swarm service does
-# not have, so phoenixd-stack.yml passes --agree-to-terms-of-service and this
+# not have, so stacks/phoenixd.yml passes --agree-to-terms-of-service and this
 # asks instead. phoenixd writes seed.dat on its first start, so an existing
 # one means the wallet was already set up.
 bitstack_confirm_phoenixd_wallet() {
@@ -1005,15 +1153,15 @@ INFO
   [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
 }
 
-# Builds the local/phoenixd image if needed and deploys phoenixd-stack.yml as
-# its own swarm stack on the main stack's overlay network, like
+# Builds the local/phoenixd image if needed and deploys stacks/phoenixd.yml as
+# its own swarm stack on the bitcoind stack's overlay network, like
 # cmd_clightning_deploy. Never a side effect of 'bitstack up'.
 cmd_phoenixd_deploy() {
   bitstack_require_node_user
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
 
-  bitstack_stack_exists \
-    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first (phoenixd needs a local electrs to talk to)."
+  bitstack_stack_exists "${BITSTACK_ELECTRUM_STACK_NAME}" \
+    || err "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' is not running -- run 'bitstack up' first (phoenixd needs a local electrs to talk to)."
 
   # Earlier versions ran phoenixd in the foreground as a container of this
   # name. Two instances must never share a wallet.
@@ -1039,9 +1187,9 @@ cmd_phoenixd_deploy() {
   info "Deploying stack '${BITSTACK_PHOENIXD_STACK_NAME}' (phoenixd ${phoenixd_version})"
   PHOENIXD_VERSION="${image_version}" \
     PHOENIXD_DIR="${BITSTACK_PHOENIXD_DIR}" \
-    BTC_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc" \
+    BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
-    -c "${SCRIPT_DIR}/phoenixd-stack.yml" "${BITSTACK_PHOENIXD_STACK_NAME}"
+    -c "${SCRIPT_DIR}/stacks/phoenixd.yml" "${BITSTACK_PHOENIXD_STACK_NAME}"
 
   ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' deployed."
 
@@ -1066,15 +1214,7 @@ cmd_phoenixd_down() {
   (( $# == 0 )) || err "bitstack phoenixd down: unexpected argument: $1 (see: bitstack phoenixd help)"
 
   bitstack_require_node_user
-  if ! bitstack_phoenixd_stack_exists; then
-    info "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running."
-    return 0
-  fi
-  info "Stopping stack '${BITSTACK_PHOENIXD_STACK_NAME}'"
-  docker stack rm "${BITSTACK_PHOENIXD_STACK_NAME}"
-  # An error, not a warning: 'restart' must not start a second instance.
-  bitstack_wait_phoenixd_gone 60 \
-    || err "Timed out waiting for phoenixd to stop -- check 'docker ps', then try again."
+  bitstack_remove_stack "${BITSTACK_PHOENIXD_STACK_NAME}"
   ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' stopped. Wallet data under ${BITSTACK_PHOENIXD_DIR} was left in place."
 }
 
@@ -1087,18 +1227,17 @@ cmd_phoenixd_restart() {
 }
 
 cmd_phoenixd_logs() {
-  local opts=()
+  local follow=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       help|-h|--help) help_phoenixd; return 0 ;;
-      -f|--follow) opts=(-f); shift ;;
+      -f|--follow) follow=1; shift ;;
       *) err "bitstack phoenixd logs: unexpected argument: $1 (see: bitstack phoenixd help)" ;;
     esac
   done
 
   bitstack_require_node_user
-  bitstack_phoenixd_stack_exists || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
-  docker service logs "${opts[@]}" "${BITSTACK_PHOENIXD_STACK_NAME}_phoenixd"
+  bitstack_service_logs "${BITSTACK_PHOENIXD_STACK_NAME}" phoenixd "${follow}" "bitstack phoenixd"
 }
 
 cmd_phoenixd() {
@@ -1121,7 +1260,7 @@ cmd_phoenix_cli() {
   [[ "${1:-}" == "help" ]] && { help_phoenix_cli; return 0; }
 
   bitstack_require_node_user
-  bitstack_phoenixd_stack_exists || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
+  bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}" || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
 
   local container
   container="$(bitstack_phoenixd_container)"
@@ -1133,16 +1272,16 @@ cmd_phoenix_cli() {
 
 # Builds the local/clightning image (skipped once its resolved-version tag
 # already exists locally, like 'bitstack up's images), prepares
-# BITSTACK_CLIGHTNING_DIR, and deploys cln-stack.yml as its own separate
-# swarm stack (BITSTACK_CLN_STACK_NAME) joining the main stack's overlay
+# BITSTACK_CLIGHTNING_DIR, and deploys stacks/clightning.yml as its own separate
+# swarm stack (BITSTACK_CLN_STACK_NAME) joining the bitcoind stack's overlay
 # network. This is the only place lightningd starts -- never a side effect
-# of 'bitstack up' -- and requires the main stack already running, since
+# of 'bitstack up' -- and requires that stack already running, since
 # lightningd talks to bitcoind over that network.
 cmd_clightning_deploy() {
   bitstack_require_node_user
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_CLN_SIBLINGS
 
-  bitstack_stack_exists \
+  bitstack_stack_exists "${BITSTACK_STACK_NAME}" \
     || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first (clightning needs a local bitcoind to talk to)."
 
   local node_uid node_gid
@@ -1170,9 +1309,9 @@ cmd_clightning_deploy() {
   CLIGHTNING_VERSION="${clightning_version}" \
     CLIGHTNING_DIR="${BITSTACK_CLIGHTNING_DIR}" \
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
-    BTC_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc" \
+    BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
-    -c "${SCRIPT_DIR}/cln-stack.yml" "${BITSTACK_CLN_STACK_NAME}"
+    -c "${SCRIPT_DIR}/stacks/clightning.yml" "${BITSTACK_CLN_STACK_NAME}"
 
   ok "Stack '${BITSTACK_CLN_STACK_NAME}' deployed."
 
@@ -1195,25 +1334,12 @@ INFO
   fi
 }
 
-# Shared by cmd_clightning_down and cmd_clightning_restart. Idempotent: fine
-# to call with no clightning stack up.
-bitstack_clightning_do_down() {
-  if ! bitstack_cln_stack_exists; then
-    info "Stack '${BITSTACK_CLN_STACK_NAME}' is not running."
-    return 0
-  fi
-  info "Stopping stack '${BITSTACK_CLN_STACK_NAME}'"
-  docker stack rm "${BITSTACK_CLN_STACK_NAME}"
-  bitstack_wait_cln_stack_gone 120 \
-    || warn "Timed out waiting for '${BITSTACK_CLN_STACK_NAME}' services to fully terminate; check: docker service ls"
-}
-
 cmd_clightning_down() {
   help_requested "${1:-}" && { help_clightning; return 0; }
   (( $# == 0 )) || err "bitstack clightning down: unexpected argument: $1 (see: bitstack clightning help)"
 
   bitstack_require_node_user
-  bitstack_clightning_do_down
+  bitstack_remove_stack "${BITSTACK_CLN_STACK_NAME}"
   ok "Stack '${BITSTACK_CLN_STACK_NAME}' stopped. Node data under ${BITSTACK_CLIGHTNING_DIR} was left in place."
 }
 
@@ -1236,12 +1362,7 @@ cmd_clightning_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_cln_stack_exists || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
-  if (( follow )); then
-    docker service logs -f "${BITSTACK_CLN_STACK_NAME}_lightningd"
-  else
-    docker service logs "${BITSTACK_CLN_STACK_NAME}_lightningd"
-  fi
+  bitstack_service_logs "${BITSTACK_CLN_STACK_NAME}" lightningd "${follow}" "bitstack clightning"
 }
 
 # Passthrough wrapper: forwards every argument verbatim to lightning-cli
@@ -1253,7 +1374,7 @@ cmd_clightning_logs() {
 # lightning-cli exit code as bitstack's own exit code.
 cmd_clightning_cli() {
   bitstack_require_node_user
-  bitstack_cln_stack_exists || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
+  bitstack_stack_exists "${BITSTACK_CLN_STACK_NAME}" || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
 
   local container
   container="$(bitstack_clightning_container)"

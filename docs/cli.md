@@ -1,5 +1,33 @@
 # bitstack CLI
 
+## Stacks
+
+One docker-swarm stack per file in [stacks/](../stacks/):
+
+| File | Deployed as | Services | Command | Needs |
+|------|-------------|----------|---------|-------|
+| `bitcoind.yml` | `bitstack` | bitcoind | `bitstack bitcoind up` | -- |
+| `electrum.yml` | `bitstack-electrum` | electrs, tor | `bitstack electrs up` | bitcoind |
+| `clightning.yml` | `bitstack-cln` | lightningd | `bitstack clightning` | bitcoind |
+| `phoenixd.yml` | `bitstack-phoenixd` | phoenixd | `bitstack phoenixd` | electrum |
+
+- `bitstack up`/`down` handle the first two, in dependency order. The
+  Lightning nodes only ever start on their own command.
+- `bitcoind.yml` owns the overlay network `bitstack_btc`; the others join it as
+  external. Swarm cannot remove a network in use, so the commands that stop
+  bitcoind refuse to run while a stack they do not stop is attached.
+- Services find each other across stacks by short name (`bitcoind`, `electrs`),
+  so those names must stay unique across all the files.
+- electrs and tor share a stack because tor resolves `electrs` only once, at
+  startup, and a recreated electrs service gets a new address.
+- electrs and tor used to be in the `bitstack` stack. `bitstack up` and
+  `bitstack electrs up`/`down` remove them from there if found
+  (`bitstack_remove_combined_electrum`), without restarting bitcoind.
+- The files take their variables from the environment (listed at the top of
+  each); `bitstack.sh` sets them and builds the images first.
+
+## Commands
+
 Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
 
 - **`./setup.sh`** -- one-time (re-runnable) dependency install: apt prereqs
@@ -20,7 +48,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
   commands.
 
 - **`bitstack.sh`** (bare command: `bitstack`, wired up by `./setup.sh`) --
-  runtime control of the docker-swarm stack, built to
+  runtime control of the docker-swarm stacks (see "Stacks" below), built to
   [.agentstack/docs/cli-conventions.md](../.agentstack/docs/cli-conventions.md)
   (single entrypoint + subcommand dispatch, external help files, tagged
   output via `.agentstack/scripts/lib/cli-log.sh`, the shared `cli-preamble.sh`
@@ -45,17 +73,17 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     `~/.bitstack/electrs-db`, and `~/.bitstack/onion` (plain host
     directories, bind-mounted into the containers -- not docker volumes --
     so they're as visible/backupable as `~/.bitcoin` is) and deploys the
-    stack (idempotent). Also waits for the `tor` service to publish its
+    bitcoind and electrum stacks (idempotent). Also waits for the `tor` service to publish its
     hidden service and caches the onion address, but does not print it (it
     is sensitive); use `bitstack electrs show`.
-    electrs 0.12+ needs Bitcoin Core 31+ with the REST API on; `btc-stack.yml`
+    electrs 0.12+ needs Bitcoin Core 31+ with the REST API on; `bitcoind.yml`
     passes that and a higher `-rpcmaxconnections` as bitcoind arguments, so
     they apply whatever `~/.bitcoin/bitcoin.conf` says. The electrs index
     lives in `~/.bitstack/electrs-db/bindex`; an index left by 0.11 or older
     in `~/.bitstack/electrs-db/bitcoin` is unused and can be deleted.
-  - `bitstack down` -- stop the stack; node data is left in place
+  - `bitstack down` -- stop both stacks; node data is left in place
   - `bitstack restart` -- `bitstack down` followed by `bitstack up`
-  - `bitstack reset` -- stop the stack, remove `~/.bitstack/electrs-db`,
+  - `bitstack reset` -- stop both stacks, remove `~/.bitstack/electrs-db`,
     and DELETE `~/.bitcoin/*`. Requires two interactive confirmations
     before deleting `blocks/`, `chainstate/`, or `wallets/` (or
     `-f/--force` to skip, for scripted use). Does NOT remove
@@ -69,7 +97,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     request queued before anything is indexed could crash it. The indexing %
     is by block count, so early (small) blocks pass faster than later ones.
     Exits 0 even if a service is down or still starting; nonzero only if the
-    stack is not deployed.
+    bitcoind stack is not deployed.
   - `bitstack bitcoin-cli [args...]` -- run `bitcoin-cli` inside the running
     bitcoind container (`docker exec`, same datadir as the node, so cookie
     auth just works). All arguments are forwarded verbatim to `bitcoin-cli`;
@@ -82,6 +110,8 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     hash, etc. all aren't valid JSON on their own). stderr (RPC errors,
     connection failures) is never touched, and bitcoin-cli's own exit code
     is preserved.
+  - `bitstack bitcoind up|down|restart` -- the same for the bitcoind stack
+    alone. `down` and `restart` refuse to run while any other stack is up.
   - `bitstack bitcoind logs [-f|--follow]` -- print (or, with `-f`, stream)
     the `bitcoind` service's docker logs (`docker service logs`).
   - `bitstack bitcoind config` -- print `~/.bitcoin/bitcoin.conf`, the
@@ -89,6 +119,9 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     bitcoind container, so this just `cat`s the host copy).
   - `bitstack electrs` -- with no further subcommand, prints
     `bitstack help electrs`.
+  - `bitstack electrs up|down|restart` -- the same for the electrum stack
+    (electrs and tor) alone. Allowed while phoenixd is running; it reconnects
+    once electrs is back.
   - `bitstack electrs logs [-f|--follow]` -- same as `bitstack bitcoind
     logs`, for the `electrs` service.
   - `bitstack electrs show` -- print the onion address publishing electrs'
@@ -198,22 +231,21 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     yet. Unlike `bitstack sparrow`, this has no dependency on the stack
     being up or on electrs at all -- Bisq talks to bitcoind directly over
     the Bitcoin P2P port (8333, already published to the host by
-    `btc-stack.yml`) for its own SPV wallet, and runs its own trading
+    `bitcoind.yml`) for its own SPV wallet, and runs its own trading
     network over its own bundled Tor client. (`bitstack sparrow` itself
     still requires electrs running first -- unchanged by this command.)
 
   - `bitstack clightning` -- deploy a Core Lightning (lightningd) node
     (the signed static release, with `bitcoin-cli` from the running bitcoind
     image) against the local bitcoind, as its own separate docker-swarm stack
-    (`cln-stack.yml`, deployed under `BITSTACK_CLN_STACK_NAME`, not
-    `BITSTACK_STACK_NAME`) joining the same overlay network `btc-stack.yml`
-    already created. Unlike `bitstack sparrow`/`bitstack bisq` (host GUI
+    (`clightning.yml`) joining the overlay network `bitcoind.yml` already
+    created. Unlike `bitstack sparrow`/`bitstack bisq` (host GUI
     apps installed under `/opt`), this is a dockerized service built the
     same way as `bitstack up`'s images (`bitstack_ensure_image`, tagged by
     resolved version) -- but deliberately **not** part of `bitstack up`
     itself, so it only starts on this explicit command, never as a side
-    effect of any other one. Requires the main stack already running
-    (`bitstack up` first) -- lightningd reaches bitcoind over
+    effect of any other one. Requires the bitcoind stack already
+    running -- lightningd reaches bitcoind over
     `bitcoind:8332` RPC and the shared `~/.bitcoin/.cookie` (read-only
     bind mount, same pattern as electrs). Its own node data (HSM seed,
     channel state) lives in `~/.bitstack/clightning`, a host bind mount
@@ -224,9 +256,9 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     inside the container, same forwarding/no-`help`-interception pattern
     as `bitstack bitcoin-cli`).
   - `bitstack phoenixd` -- deploy ACINQ's phoenixd as its own swarm stack
-    (`phoenixd-stack.yml`, `BITSTACK_PHOENIXD_STACK_NAME`), the same way as
+    (`phoenixd.yml`), the same way as
     `bitstack clightning`: never started by `bitstack up`, and joined to the
-    main stack's overlay network, so that stack must be running. Subcommands:
+    bitcoind stack's overlay network. Requires the electrum stack running. Subcommands:
     `down`, `restart`, `logs [-f|--follow]`. `~/.phoenix` is mounted as its
     data dir and kept across `down`/`restart`.
     - No ports are published. The HTTP API listens on the container's
@@ -238,8 +270,6 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     - Two instances must never share a wallet: `down` waits for the container
       to exit (not just the service), and deploying is refused while a
       `phoenixd` container from the older foreground version is running.
-    - `bitstack down`, `restart`, and `reset` refuse to run while this stack
-      is up, because swarm cannot remove a network that is in use.
     - phoenixd's `--electrum-server` only supports TLS with a trusted
       certificate, and electrs only speaks plain TCP, so
       `phoenixd-entrypoint.sh` runs `socat` on the container's loopback to
@@ -267,19 +297,14 @@ Sparrow seed config -- live under [app_config/](../app_config/):
 `bitcoind.Dockerfile`, `electrs.Dockerfile`, `tor.Dockerfile`,
 `tor-entrypoint.sh`, `torrc`, `bitcoin.conf`, `sparrow-config.json`,
 `clightning.Dockerfile`, `phoenixd.Dockerfile`, `phoenixd-entrypoint.sh`.
-The stack files (`btc-stack.yml`, `cln-stack.yml`, `phoenixd-stack.yml`)
-stay at the repo root.
-`bitstack_require_siblings` (in `scripts/bitstack-common.sh`) takes a
-sibling-list array name -- `BITSTACK_SIBLINGS` (default) for the main
-stack's files, checked before `bitstack up`/`setup.sh` proceed, and the
-separate `BITSTACK_CLN_SIBLINGS` (`clightning.Dockerfile`, `cln-stack.yml`)
-checked only before `bitstack clightning` deploys (`BITSTACK_PHOENIXD_SIBLINGS`
-likewise for `bitstack phoenixd`) -- so the main stack's
-precondition never depends on files it doesn't use.
+`bitstack_require_siblings` (in `scripts/bitstack-common.sh`) checks that the
+files in one of the `BITSTACK_*_SIBLINGS` lists exist. There is one list per
+stack, plus one for Sparrow, so a command never depends on files it does not
+use.
 
 ## Tor hidden service
 
-The `tor` service in `btc-stack.yml` publishes electrs' Electrum RPC port
+The `tor` service in `electrum.yml` publishes electrs' Electrum RPC port
 (50001) as a Tor v3 hidden service, so a remote Sparrow can reach the node
 without any firewall port-forwarding. It has no published ports of its own --
 only outbound access to the Tor network plus the `btc` overlay network to

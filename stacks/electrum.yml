@@ -1,33 +1,14 @@
+# Electrum server: electrs, plus the tor hidden service that publishes it.
+# Deployed by 'bitstack up' and 'bitstack electrs up'. Joins the overlay network
+# created by bitcoind.yml (external: true), so that stack must be up first.
+#
+# tor stays in this file because it resolves 'electrs' only once, at startup:
+# electrs gets a new address whenever its service is recreated.
+#
 # Interpolated at deploy time from the environment:
-#   BITCOIN_VERSION  ELECTRS_VERSION  TOR_VERSION  BITCOIN_DIR
-#   ELECTRS_DB_DIR   ONION_DIR
+#   ELECTRS_VERSION  TOR_VERSION  BITCOIN_DIR  ELECTRS_DB_DIR  ONION_DIR
+#   BTC_NETWORK_NAME
 services:
-  bitcoind:
-    image: local/bitcoind:${BITCOIN_VERSION}
-    # Set here, not in bitcoin.conf, because 'bitstack up' never overwrites an
-    # already-deployed bitcoin.conf:
-    #   rest: electrs 0.12+ indexes over the REST API (same port as RPC, 8332,
-    #     not published to the host)
-    #   rpcmaxconnections: electrs keeps up to one idle connection per CPU
-    #     thread; at Core 32's default limit of 16 that blocks every other RPC
-    #     client for 30s at a time (bitcoin/bitcoin#36960)
-    command:
-      - -datadir=${BITCOIN_DIR}
-      - -rest=1
-      - -rpcmaxconnections=128
-    volumes:
-      - ${BITCOIN_DIR}:${BITCOIN_DIR}
-    ports:
-      - target: 8333
-        published: 8333
-        protocol: tcp
-        mode: host
-    networks: [btc]
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: any
-
   electrs:
     image: local/electrs:${ELECTRS_VERSION}
     command:
@@ -74,5 +55,5 @@ services:
 
 networks:
   btc:
-    driver: overlay
-    attachable: true
+    external: true
+    name: ${BTC_NETWORK_NAME}

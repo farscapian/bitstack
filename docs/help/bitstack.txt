@@ -5,14 +5,14 @@ onion endpoint on docker swarm, plus the wallets and apps that use them.
 
 Commands:
 
-  up                  Deploy the stack (bitcoind, electrs, tor)
-  down                Stop the stack; node data is kept
-  restart             Stop and redeploy the stack
-  reset               Stop the stack and DELETE all node data
+  up                  Deploy bitcoind, electrs, and tor
+  down                Stop them; node data is kept
+  restart             Stop and redeploy them
+  reset               Stop them and DELETE all node data
   info                Show sync, connection, and indexing status
-  bitcoind            Show bitcoind logs or its bitcoin.conf
+  bitcoind            Manage bitcoind alone; show its logs or config
   bitcoin-cli         Run bitcoin-cli against the running node
-  electrs             Show electrs logs; show or change its onion address
+  electrs             Manage electrs and tor alone; logs, onion address
   clightning          Deploy and manage a Core Lightning node
   phoenixd            Deploy and manage a phoenixd Lightning node
   phoenix-cli         Run phoenix-cli against the running phoenixd

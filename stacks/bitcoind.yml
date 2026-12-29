@@ -1,0 +1,38 @@
+# bitcoind. Deployed by 'bitstack up' and 'bitstack bitcoind up'.
+#
+# Owns the btc overlay network that the other stacks in this directory join,
+# so it is deployed first and removed last.
+#
+# Interpolated at deploy time from the environment:
+#   BITCOIN_VERSION  BITCOIN_DIR
+services:
+  bitcoind:
+    image: local/bitcoind:${BITCOIN_VERSION}
+    # Set here, not in bitcoin.conf, because 'bitstack up' never overwrites an
+    # already-deployed bitcoin.conf:
+    #   rest: electrs 0.12+ indexes over the REST API (same port as RPC, 8332,
+    #     not published to the host)
+    #   rpcmaxconnections: electrs keeps up to one idle connection per CPU
+    #     thread; at Core 32's default limit of 16 that blocks every other RPC
+    #     client for 30s at a time (bitcoin/bitcoin#36960)
+    command:
+      - -datadir=${BITCOIN_DIR}
+      - -rest=1
+      - -rpcmaxconnections=128
+    volumes:
+      - ${BITCOIN_DIR}:${BITCOIN_DIR}
+    ports:
+      - target: 8333
+        published: 8333
+        protocol: tcp
+        mode: host
+    networks: [btc]
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+
+networks:
+  btc:
+    driver: overlay
+    attachable: true

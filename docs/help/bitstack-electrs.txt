@@ -1,4 +1,7 @@
-bitstack electrs -- Show electrs logs and manage its onion address
+bitstack electrs -- Deploy electrs and manage its onion address
+
+Runs electrs and tor as their own stack. 'bitstack up' deploys it together with
+bitcoind, which must be running.
 
 The onion address lets a remote Sparrow reach electrs over Tor. It stays the
 same across restarts and resets unless you change it here.
@@ -7,6 +10,9 @@ Usage:
   bitstack electrs <command>
 
 Commands:
+  up                    Deploy electrs and tor only; safe to rerun
+  down                  Stop electrs and tor; the index is kept
+  restart               Stop and redeploy electrs and tor
   logs [-f]             Show logs; -f, --follow streams them
   show                  Print the onion address (sensitive; keep it private)
   rotate-onion [-f]     Replace the onion address with a new random one;
@@ -22,6 +28,7 @@ Examples:
   bitstack electrs set key ED25519-V3:<base64>
 
 Notes:
+  - phoenixd has no Electrum server while electrs is down.
   - rotate-onion and set key take effect immediately, and the old address stops
     working. A rotated address cannot be recovered without its key.
   - Neither prints the new address; run 'bitstack electrs show' to see it.

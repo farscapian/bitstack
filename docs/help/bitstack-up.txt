@@ -1,15 +1,19 @@
-bitstack up -- Deploy the stack (bitcoind, electrs, tor)
+bitstack up -- Deploy bitcoind, electrs, and tor
 
-Builds any missing docker images, prepares ~/.bitcoin, and deploys the stack.
-Safe to rerun; existing node data and the onion address are kept.
+Builds any missing docker images, prepares ~/.bitcoin, and deploys the
+bitcoind and electrum stacks. Safe to rerun; existing node data and the onion
+address are kept.
 
 Usage:
   bitstack up
 
 Examples:
-  bitstack up             # Deploy, or apply changes to a running stack
+  bitstack up             # Deploy, or apply changes to a running node
   bitstack electrs show   # Then print the onion address
 
 Notes:
   - The onion address is sensitive, so 'up' does not print it.
-  - clightning is not included; start it with 'bitstack clightning'.
+  - To deploy only one stack, use 'bitstack bitcoind up' or
+    'bitstack electrs up'.
+  - clightning and phoenixd are not included; start them with 'bitstack
+    clightning' and 'bitstack phoenixd'.
