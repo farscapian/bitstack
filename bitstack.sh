@@ -1180,9 +1180,12 @@ No wallet found in ${BITSTACK_PHOENIXD_DIR}; phoenixd will create one.
     which is non-refundable. See https://phoenix.acinq.co/server/auto-liquidity
 
 INFO
-  local reply=""
-  read -r -p "Type 'I understand' to continue: " reply 2>/dev/null </dev/tty \
+  # Probe the terminal separately: read prints its prompt on stderr, so
+  # silencing read itself would hide the prompt.
+  { : </dev/tty; } 2>/dev/null \
     || err "Creating a phoenixd wallet needs confirmation -- run 'bitstack phoenixd up' in a terminal."
+  local reply=""
+  read -r -p "Type 'I understand' to continue: " reply </dev/tty || true
   [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
 }
 
