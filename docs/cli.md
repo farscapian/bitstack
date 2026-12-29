@@ -288,7 +288,9 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       service has no terminal to answer them. So the stack passes
       `--agree-to-terms-of-service`, and `bitstack phoenixd up` asks for the
       confirmation itself when `~/.phoenix/seed.dat` does not exist.
-    - Two instances must never share a wallet: `down` waits for the container
+    - Two instances must never share a wallet: the stack runs one replica and
+      sets `max_replicas_per_node: 1`, so scaling the service up on this
+      single-node swarm cannot start another container. `down` waits for the container
       to exit (not just the service), and deploying is refused while a
       `phoenixd` container from the older foreground version is running.
     - phoenixd's `--electrum-server` only supports TLS with a trusted

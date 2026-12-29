@@ -21,7 +21,10 @@ services:
     networks: [btc]
     deploy:
       # Never more than 1: two instances sharing a seed can force-close channels.
+      # The placement limit holds even if someone runs 'docker service scale'.
       replicas: 1
+      placement:
+        max_replicas_per_node: 1
       update_config:
         order: stop-first
       restart_policy:
