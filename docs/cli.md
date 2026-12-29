@@ -297,9 +297,10 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       an error. The words must never reach a command line or the output.
     - `--words` with no name (or an empty one) uses `bitstack/<network>/seed0`,
       where the network is `BITSTACK_NETWORK` in `bitstack-common.sh`. If that
-      entry is missing, it is generated on testnet and regtest. On mainnet a
-      seed SHALL NEVER be generated and stored; the user is asked for one. Both
-      `bitstack_generate_seed_entry` and `bip39-check.py --generate` enforce it.
+      entry is missing on testnet, phoenixd generates the seed as usual and
+      `bitstack_export_phoenixd_seed` copies it from `seed.dat` to pass after
+      the deploy; bitstack has no seed generator of its own. On mainnet a
+      generated seed SHALL NEVER be stored in pass; the user is asked for one.
     - `BITSTACK_NETWORK` is `mainnet`, the only network the stacks support. It
       is not overridable from the environment, so it cannot claim a test
       network while mainnet is deployed. It is passed to phoenixd as `--chain`.

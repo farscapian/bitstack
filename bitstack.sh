@@ -1195,24 +1195,30 @@ INFO
 # Pass entry used when --words is given without a name.
 bitstack_default_seed_entry() { printf 'bitstack/%s/seed0' "${BITSTACK_NETWORK}"; }
 
-# Store a newly generated seed at pass entry $1. Test networks only: a mainnet
-# seed must always come from the user. bip39-check.py enforces the same rule.
-bitstack_generate_seed_entry() {
-  local entry="$1" words
-  case "${BITSTACK_NETWORK}" in
-    regtest|testnet) ;;
-    *) err "Seeds are never generated for ${BITSTACK_NETWORK} -- add your own: pass insert ${entry}" ;;
-  esac
-  words="$(python3 "${SCRIPT_DIR}/scripts/bip39-check.py" --generate "${BITSTACK_NETWORK}")" \
-    || err "Could not generate a seed for ${entry}"
+# Copy the seed phoenixd generated from seed.dat to pass entry $1. Test networks
+# only: a mainnet seed in pass must always come from the user.
+bitstack_export_phoenixd_seed() {
+  local entry="$1" seed="${BITSTACK_PHOENIXD_DIR}/seed.dat" words="" waited=0
+  [[ "${BITSTACK_NETWORK}" == "testnet" ]] \
+    || err "A generated seed is never stored in pass for ${BITSTACK_NETWORK} -- add your own: pass insert ${entry}"
+  # phoenixd writes seed.dat as it starts, before it connects to electrs. The
+  # check also skips a file that is still being written.
+  until [[ -f "${seed}" ]] \
+      && words="$(python3 "${SCRIPT_DIR}/scripts/bip39-check.py" 2>/dev/null <"${seed}")"; do
+    ((waited < 60)) \
+      || err "No valid seed in ${seed}, so nothing was stored in pass -- check 'bitstack phoenixd logs', then run this command again."
+    sleep 1
+    ((waited += 1))
+  done
   printf '%s\n' "${words}" | pass insert -m "${entry}" >/dev/null \
-    || err "Could not store the generated seed in pass at ${entry}"
-  ok "Generated a ${BITSTACK_NETWORK} seed and stored it in pass at ${entry}"
+    || err "Could not store the seed in pass at ${entry} -- run this command again to retry. It is still in ${seed}."
+  ok "Stored the ${BITSTACK_NETWORK} seed from ${seed} in pass at ${entry}"
 }
 
-# Make sure pass entry $1 exists. If not, offer to add it, or generate it if it
-# is the default entry of a test network. Tests for the file because 'pass show'
-# fails the same way for a missing entry and a locked key.
+# Make sure pass entry $1 exists, offering to add it if not. Returns 1 if it is
+# missing but should be filled with the seed phoenixd generates: only for the
+# default entry on testnet. Tests for the file because 'pass show' fails the
+# same way for a missing entry and a locked key.
 bitstack_ensure_pass_entry() {
   local entry="$1"
   command -v pass >/dev/null 2>&1 \
@@ -1222,11 +1228,8 @@ bitstack_ensure_pass_entry() {
   [[ -f "${store}/.gpg-id" ]] \
     || err "The pass password store is not set up -- run: pass init <gpg-id>"
 
-  if [[ "${BITSTACK_NETWORK}" != "mainnet" && "${entry}" == "$(bitstack_default_seed_entry)" ]]; then
-    [[ ! -e "${BITSTACK_PHOENIXD_DIR}/seed.dat" ]] \
-      || err "${BITSTACK_PHOENIXD_DIR} already holds a wallet, so no seed was generated for ${entry} -- run 'bitstack phoenixd up' without --words to use it."
-    bitstack_generate_seed_entry "${entry}"
-    return 0
+  if [[ "${BITSTACK_NETWORK}" == "testnet" && "${entry}" == "$(bitstack_default_seed_entry)" ]]; then
+    return 1
   fi
 
   warn "No seed words found in pass at ${entry}."
@@ -1269,7 +1272,7 @@ bitstack_write_phoenixd_seed() {
 # bitcoind and electrs itself if they are not running. $1, if not empty, is the
 # pass entry holding the seed words for the wallet.
 bitstack_deploy_phoenixd() {
-  local seed_entry="$1" seed_words="" seed_file="${BITSTACK_PHOENIXD_DIR}/seed.dat"
+  local seed_entry="$1" seed_words="" export_entry="" seed_file="${BITSTACK_PHOENIXD_DIR}/seed.dat"
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
 
   [[ "${BITSTACK_NETWORK}" =~ ^(mainnet|testnet)$ ]] \
@@ -1284,7 +1287,9 @@ bitstack_deploy_phoenixd() {
     if [[ ! -e "${seed_file}" ]] && bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}"; then
       err "phoenixd is running but ${seed_file} is missing -- run 'bitstack phoenixd down' first."
     fi
-    bitstack_ensure_pass_entry "${seed_entry}"
+    bitstack_ensure_pass_entry "${seed_entry}" || { export_entry="${seed_entry}"; seed_entry=""; }
+  fi
+  if [[ -n "${seed_entry}" ]]; then
     seed_words="$(bitstack_read_seed_words "${seed_entry}")" || exit 1
     if [[ -e "${seed_file}" ]]; then
       # An existing seed is never replaced: it may be the only copy.
@@ -1332,6 +1337,8 @@ bitstack_deploy_phoenixd() {
     -c "${SCRIPT_DIR}/stacks/phoenixd.yml" "${BITSTACK_PHOENIXD_STACK_NAME}"
 
   ok "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' deployed."
+
+  [[ -z "${export_entry}" ]] || bitstack_export_phoenixd_seed "${export_entry}"
 
   info "Waiting for phoenixd to connect to electrs (up to ${api_timeout}s)"
   if bitstack_wait_phoenixd_api "${api_timeout}"; then

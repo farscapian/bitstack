@@ -29,7 +29,7 @@ Examples:
 Notes:
   phoenixd is not usable until bitcoind and electrs have synced.
   The first run asks you to confirm before it creates a wallet.
-  A mainnet seed is never generated for pass: you provide the words.
+  On mainnet, a generated seed is never stored in pass: you provide the words.
   --words never replaces an existing wallet. Seeds that need a BIP39
   passphrase are not supported.
   Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
