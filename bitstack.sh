@@ -87,7 +87,18 @@ bitstack_help_topic() {
 # The deploy functions below are idempotent: 'docker stack deploy' converges
 # the running stack to match its file in stacks/ without discarding data.
 
-# Builds local/bitcoind if needed and deploys stacks/bitcoind.yml.
+# Builds local/tor if needed. The bitcoind and electrum stacks each run their
+# own container from it.
+bitstack_ensure_tor_image() {
+  local tor_version="${BITSTACK_TOR_IMAGE_VERSION}"
+  bitstack_ensure_image "local/tor:${tor_version}" \
+    docker build --pull \
+      --build-arg TOR_IMAGE_VERSION="${tor_version}" \
+      -t "local/tor:${tor_version}" \
+      -f "${SCRIPT_DIR}/app_config/tor.Dockerfile" "${SCRIPT_DIR}/app_config"
+}
+
+# Builds local/bitcoind and local/tor if needed and deploys stacks/bitcoind.yml.
 bitstack_deploy_bitcoind() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_BITCOIND_SIBLINGS
 
@@ -107,6 +118,8 @@ bitstack_deploy_bitcoind() {
       -t "local/bitcoind:${bitcoin_version}" \
       -f "${SCRIPT_DIR}/app_config/bitcoind.Dockerfile" "${SCRIPT_DIR}/app_config"
 
+  bitstack_ensure_tor_image
+
   info "Preparing ${BITSTACK_BITCOIN_DIR}"
   mkdir -p "${BITSTACK_BITCOIN_DIR}"
   chown "${node_uid}:${node_gid}" "${BITSTACK_BITCOIN_DIR}"
@@ -115,8 +128,9 @@ bitstack_deploy_bitcoind() {
       "${SCRIPT_DIR}/app_config/bitcoin.conf" "${BITSTACK_BITCOIN_DIR}/bitcoin.conf"
   fi
 
-  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version})"
+  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version}, tor)"
   BITCOIN_VERSION="${bitcoin_version}" \
+    TOR_VERSION="${BITSTACK_TOR_IMAGE_VERSION}" \
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
     docker stack deploy --resolve-image never \
     -c "${SCRIPT_DIR}/stacks/bitcoind.yml" "${BITSTACK_STACK_NAME}"
@@ -126,6 +140,7 @@ bitstack_deploy_bitcoind() {
 
 Stack:    docker stack services ${BITSTACK_STACK_NAME}
 Logs:     bitstack bitcoind logs -f
+          docker service logs -f ${BITSTACK_STACK_NAME}_bitcoind-tor
 Status:   bitstack info
 
 INFO
@@ -174,11 +189,7 @@ bitstack_deploy_electrum() {
       -t "local/electrs:${electrs_version}" \
       -f "${SCRIPT_DIR}/app_config/electrs.Dockerfile" "${SCRIPT_DIR}/app_config"
 
-  bitstack_ensure_image "local/tor:${tor_version}" \
-    docker build --pull \
-      --build-arg TOR_IMAGE_VERSION="${tor_version}" \
-      -t "local/tor:${tor_version}" \
-      -f "${SCRIPT_DIR}/app_config/tor.Dockerfile" "${SCRIPT_DIR}/app_config"
+  bitstack_ensure_tor_image
 
   # Host bind mounts, not docker volumes, for electrs' index and the tor
   # hidden-service key material -- pre-created and owned by the node user

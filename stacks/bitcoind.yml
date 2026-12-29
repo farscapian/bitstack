@@ -1,10 +1,10 @@
-# bitcoind. Deployed by 'bitstack up' and 'bitstack bitcoind up'.
+# bitcoind, plus the tor client it uses to reach onion peers. Deployed by 'bitstack up' and 'bitstack bitcoind up'.
 #
 # Owns the btc overlay network that the other stacks in this directory join,
 # so it is deployed first and removed last.
 #
 # Interpolated at deploy time from the environment:
-#   BITCOIN_VERSION  BITCOIN_DIR
+#   BITCOIN_VERSION  TOR_VERSION  BITCOIN_DIR
 services:
   bitcoind:
     image: local/bitcoind:${BITCOIN_VERSION}
@@ -15,10 +15,22 @@ services:
     #   rpcmaxconnections: electrs keeps up to one idle connection per CPU
     #     thread; at Core 32's default limit of 16 that blocks every other RPC
     #     client for 30s at a time (bitcoin/bitcoin#36960)
+    #   onion: reach .onion peers through bitcoind-tor; IPv4/IPv6 peers are
+    #     still connected to directly. bitcoind looks the name up once, at
+    #     startup, and exits if it does not resolve; the restart policy retries
+    #     until bitcoind-tor is running.
+    #   listenonion: no inbound onion service, which would need tor's control
+    #     port; otherwise bitcoind keeps retrying 127.0.0.1:9051
+    #   v2transport: encrypted (BIP-324) P2P with every peer that supports it.
+    #     Already Core's default; pinned so bitcoin.conf cannot turn it off.
+    #     Core has no option to refuse v1 peers.
     command:
       - -datadir=${BITCOIN_DIR}
       - -rest=1
       - -rpcmaxconnections=128
+      - -onion=bitcoind-tor:9050
+      - -listenonion=0
+      - -v2transport=1
     volumes:
       - ${BITCOIN_DIR}:${BITCOIN_DIR}
     ports:
@@ -26,6 +38,36 @@ services:
         published: 8333
         protocol: tcp
         mode: host
+    networks: [btc]
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+
+  # Outbound SOCKS proxy for bitcoind only. Separate from the tor service in
+  # electrum.yml, which publishes electrs and has no SOCKS port. Not named
+  # 'tor': that name is taken on the shared network, and 'bitstack up' removes
+  # a 'tor' service from this stack (bitstack_remove_combined_electrum).
+  #
+  # Same image, but configured here instead of by its torrc and entrypoint,
+  # which are for the hidden service.
+  bitcoind-tor:
+    image: local/tor:${TOR_VERSION}
+    user: debian-tor
+    entrypoint: [tor]
+    command:
+      - --ignore-missing-torrc
+      - -f
+      - /nonexistent
+      - --DataDirectory
+      - /var/lib/tor
+      - --Log
+      - notice stdout
+      # not published to the host; reachable only on docker networks
+      - --SocksPort
+      - 0.0.0.0:9050
+      - --SocksPolicy
+      - accept 10.0.0.0/8,accept 172.16.0.0/12,accept 192.168.0.0/16,reject *
     networks: [btc]
     deploy:
       replicas: 1

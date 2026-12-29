@@ -6,7 +6,7 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 
 | File | Deployed as | Services | Command | Needs |
 |------|-------------|----------|---------|-------|
-| `bitcoind.yml` | `bitstack` | bitcoind | `bitstack bitcoind up` | -- |
+| `bitcoind.yml` | `bitstack` | bitcoind, bitcoind-tor | `bitstack bitcoind up` | -- |
 | `electrum.yml` | `bitstack-electrum` | electrs, tor | `bitstack electrs up` | bitcoind |
 | `clightning.yml` | `bitstack-cln` | lightningd | `bitstack clightning up` | bitcoind |
 | `phoenixd.yml` | `bitstack-phoenixd` | phoenixd | `bitstack phoenixd up` | electrum |
@@ -18,6 +18,8 @@ One docker-swarm stack per file in [stacks/](../stacks/):
   bitcoind refuse to run while a stack they do not stop is attached.
 - Services find each other across stacks by short name (`bitcoind`, `electrs`),
   so those names must stay unique across all the files.
+- `bitcoind-tor` and the electrum stack's `tor` are separate containers from the
+  same image, and neither depends on the other (see "Tor for bitcoind" below).
 - electrs and tor share a stack because tor resolves `electrs` only once, at
   startup, and a recreated electrs service gets a new address.
 - electrs and tor used to be in the `bitstack` stack. `bitstack up` and
@@ -315,6 +317,26 @@ Sparrow seed config -- live under [app_config/](../app_config/):
 files in one of the `BITSTACK_*_SIBLINGS` lists exist. There is one list per
 stack, plus one for Sparrow, so a command never depends on files it does not
 use.
+
+## Tor for bitcoind
+
+The `bitcoind-tor` service in `bitcoind.yml` is a SOCKS proxy (port 9050, not
+published to the host) that bitcoind uses only for `.onion` peers
+(`-onion=bitcoind-tor:9050`). IPv4/IPv6 peers are still connected to directly,
+so this does not hide the node's IP address. It is outbound only: `-listenonion=0`
+because an inbound onion service needs access to tor's control port. It runs
+the `local/tor` image with its own arguments, not `torrc` or
+`tor-entrypoint.sh`, and keeps no state across restarts.
+
+bitcoind resolves `bitcoind-tor` at startup and exits if it cannot, so after a
+deploy or reboot it may restart a few times until that container is running.
+
+`-v2transport=1` pins BIP-324 encrypted P2P on. Core falls back to v1 for peers
+that do not support v2 and has no option to refuse them. Bisq's bitcoinj wallet
+only speaks v1, so rejecting v1 peers would break `bitstack bisq`. To count
+peers by transport:
+
+    bitstack bitcoin-cli getpeerinfo | jq -r '.[] | [.network, .transport_protocol_type] | @tsv' | sort | uniq -c
 
 ## Tor hidden service
 

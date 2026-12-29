@@ -1,6 +1,7 @@
 bitstack bitcoind -- Deploy and manage bitcoind
 
-Runs bitcoind as its own stack. 'bitstack up' deploys it together with electrs.
+Runs bitcoind as its own stack, with a tor client for connecting to onion peers.
+'bitstack up' deploys it together with electrs.
 
 Usage:
   bitstack bitcoind <command>
