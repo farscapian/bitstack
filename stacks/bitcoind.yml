@@ -4,7 +4,7 @@
 # so it is deployed first and removed last.
 #
 # Interpolated at deploy time from the environment:
-#   BITCOIN_VERSION  TOR_VERSION  BITCOIN_DIR
+#   BITCOIN_VERSION  TOR_VERSION  BITCOIN_DIR  BITCOIN_CHAIN  P2P_PORT
 services:
   bitcoind:
     image: local/bitcoind:${BITCOIN_VERSION}
@@ -26,6 +26,7 @@ services:
     #     Core has no option to refuse v1 peers.
     command:
       - -datadir=${BITCOIN_DIR}
+      - -chain=${BITCOIN_CHAIN}   # read back by bitstack_deployed_network
       - -rest=1
       - -rpcmaxconnections=128
       - -onion=bitcoind-tor:9050
@@ -34,8 +35,8 @@ services:
     volumes:
       - ${BITCOIN_DIR}:${BITCOIN_DIR}
     ports:
-      - target: 8333
-        published: 8333
+      - target: ${P2P_PORT}
+        published: ${P2P_PORT}
         protocol: tcp
         mode: host
     networks: [btc]

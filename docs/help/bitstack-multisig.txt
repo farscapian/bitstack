@@ -28,6 +28,7 @@ Getting the key from each device:
       [a1b2c3d4/48h/0h/0h/2h]xpub6E...
 
 Notes:
+  - Only available on mainnet.
   - Check the first address on your devices, and test spending a small amount,
     before sending more.
   - Back up the descriptor file with your seeds: recovering the wallet needs

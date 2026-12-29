@@ -7,12 +7,12 @@
 #
 # Interpolated at deploy time from the environment:
 #   ELECTRS_VERSION  TOR_VERSION  BITCOIN_DIR  ELECTRS_DB_DIR  ONION_DIR
-#   BTC_NETWORK_NAME
+#   BTC_NETWORK_NAME  DAEMON_NETWORK
 services:
   electrs:
     image: local/electrs:${ELECTRS_VERSION}
     command:
-      - --network=bitcoin
+      - --network=${DAEMON_NETWORK}
       - --daemon-dir=${BITCOIN_DIR}
       - --daemon-rpc-addr=bitcoind:8332
       - --electrum-rpc-addr=0.0.0.0:50001

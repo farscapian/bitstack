@@ -43,6 +43,12 @@ cat_help() {
   cat "$file"
 }
 
+# For commands that only support mainnet. $1 is the command's name.
+bitstack_require_mainnet() {
+  [[ "${BITSTACK_NETWORK}" == "mainnet" ]] \
+    || err "bitstack $1 only supports mainnet, but ${BITSTACK_ENV_FILE} says ${BITSTACK_NETWORK}."
+}
+
 help_requested() { case "${1:-}" in help|-h|--help) return 0 ;; *) return 1 ;; esac; }
 
 usage()       { cat_help bitstack.txt; }
@@ -101,6 +107,7 @@ bitstack_ensure_tor_image() {
 # Builds local/bitcoind and local/tor if needed and deploys stacks/bitcoind.yml.
 bitstack_deploy_bitcoind() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_BITCOIND_SIBLINGS
+  bitstack_require_network_match
 
   local node_uid node_gid
   node_uid="$(id -u "${BITSTACK_NODE_USER}")"
@@ -128,10 +135,12 @@ bitstack_deploy_bitcoind() {
       "${SCRIPT_DIR}/app_config/bitcoin.conf" "${BITSTACK_BITCOIN_DIR}/bitcoin.conf"
   fi
 
-  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version}, tor)"
+  info "Deploying stack '${BITSTACK_STACK_NAME}' (bitcoind ${bitcoin_version}, tor) on ${BITSTACK_NETWORK}"
   BITCOIN_VERSION="${bitcoin_version}" \
     TOR_VERSION="${BITSTACK_TOR_IMAGE_VERSION}" \
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
+    BITCOIN_CHAIN="${BITSTACK_CHAIN}" \
+    P2P_PORT="${BITSTACK_P2P_PORT}" \
     docker stack deploy --resolve-image never \
     -c "${SCRIPT_DIR}/stacks/bitcoind.yml" "${BITSTACK_STACK_NAME}"
 
@@ -173,6 +182,7 @@ bitstack_remove_combined_electrum() {
 # on the bitcoind stack's overlay network. Callers must have deployed that stack.
 bitstack_deploy_electrum() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_ELECTRUM_SIBLINGS
+  bitstack_require_network_match
 
   local node_uid node_gid
   node_uid="$(id -u "${BITSTACK_NODE_USER}")"
@@ -210,6 +220,7 @@ bitstack_deploy_electrum() {
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
     ELECTRS_DB_DIR="${BITSTACK_ELECTRS_DB_DIR}" \
     ONION_DIR="${BITSTACK_ONION_DIR}" \
+    DAEMON_NETWORK="${BITSTACK_DAEMON_NETWORK}" \
     BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
     -c "${SCRIPT_DIR}/stacks/electrum.yml" "${BITSTACK_ELECTRUM_STACK_NAME}"
@@ -357,7 +368,7 @@ bitstack_confirm_reset() {
 
   (( force == 1 )) && return 0
 
-  warn "This will permanently delete everything under ${dir}."
+  warn "This will permanently delete everything under ${dir} (${BITSTACK_NETWORK})."
   if (( ${#sensitive[@]} > 0 )); then
     warn "That includes: ${sensitive[*]}"
     for d in "${sensitive[@]}"; do
@@ -386,6 +397,7 @@ cmd_reset() {
   done
 
   bitstack_require_node_user
+  bitstack_require_network_match
   bitstack_do_down
 
   if [[ -d "${BITSTACK_ELECTRS_DB_DIR}" ]]; then
@@ -425,6 +437,7 @@ cmd_reset() {
 cmd_bitcoin_cli() {
   bitstack_require_node_user
   bitstack_stack_exists "${BITSTACK_STACK_NAME}" || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_require_network_match
   command -v jq >/dev/null 2>&1 || err "jq is required to format bitcoin-cli's JSON output -- run ./setup.sh first."
 
   local container
@@ -433,7 +446,7 @@ cmd_bitcoin_cli() {
     || err "bitcoind container not found (stack up but service not ready?) -- check: docker service ps ${BITSTACK_STACK_NAME}_bitcoind"
 
   local out status
-  if out="$(docker exec -i "$container" bitcoin-cli -datadir="${BITSTACK_BITCOIN_DIR}" "$@")"; then
+  if out="$(docker exec -i "$container" bitcoin-cli -chain="${BITSTACK_CHAIN}" -datadir="${BITSTACK_BITCOIN_DIR}" "$@")"; then
     status=0
   else
     status=$?
@@ -469,7 +482,7 @@ bitstack_info_duration() {
 # 'bitstack info' responsive while bitcoind is busy validating.
 bitstack_info_rpc() {
   local container="$1"; shift
-  docker exec "$container" bitcoin-cli -datadir="${BITSTACK_BITCOIN_DIR}" -rpcclienttimeout=15 "$@" 2>&1
+  docker exec "$container" bitcoin-cli -chain="${BITSTACK_CHAIN}" -datadir="${BITSTACK_BITCOIN_DIR}" -rpcclienttimeout=15 "$@" 2>&1
 }
 
 # Prints the bitcoind section. Sets INFO_BLOCKS to the validated height and
@@ -500,6 +513,7 @@ bitstack_info_bitcoind() {
     '[(.subversion | gsub("/"; "")), .connections_in, .connections_out] | @tsv' <<<"$net")
   IFS=$'\t' read -r txs vbytes < <(jq -r '[.size, .bytes] | @tsv' <<<"$mempool")
 
+  bitstack_info_row Network "${BITSTACK_NETWORK}"
   bitstack_info_row Status "running, up $(bitstack_info_duration "$uptime") (${version})"
   if [[ "$ibd" == false ]] && (( INFO_BLOCKS >= headers )); then
     INFO_SYNCED=1
@@ -590,6 +604,7 @@ cmd_info() {
 
   bitstack_require_node_user
   bitstack_stack_exists "${BITSTACK_STACK_NAME}" || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first."
+  bitstack_require_network_match
   command -v jq >/dev/null 2>&1 || err "jq is required to read node status -- run ./setup.sh first."
 
   local INFO_BLOCKS INFO_SYNCED
@@ -674,6 +689,7 @@ cmd_bitcoind() {
 # reuses to touch ~/.bitstack/onion must already exist locally.
 bitstack_electrs_require_stack() {
   bitstack_require_node_user
+  bitstack_require_network_match
   bitstack_stack_exists "${BITSTACK_ELECTRUM_STACK_NAME}" || err "Stack '${BITSTACK_ELECTRUM_STACK_NAME}' is not running -- run 'bitstack up' first."
   bitstack_image_present "local/tor:${BITSTACK_TOR_IMAGE_VERSION}" \
     || err "local/tor:${BITSTACK_TOR_IMAGE_VERSION} image not found -- run 'bitstack up' first."
@@ -818,6 +834,7 @@ cmd_electrs_restart() {
   help_requested "${1:-}" && { help_electrs; return 0; }
   (( $# == 0 )) || err "bitstack electrs restart: unexpected argument: $1 (see: bitstack electrs help)"
 
+  bitstack_require_network_match
   cmd_electrs_down
   cmd_electrs_up
 }
@@ -846,6 +863,7 @@ cmd_electrs_show() {
   (( $# == 0 )) || err "bitstack electrs show: unexpected argument: $1 (see: bitstack electrs help)"
 
   bitstack_require_node_user
+  bitstack_require_network_match
 
   local host
   if host="$(bitstack_wait_onion_hostname 5)"; then
@@ -874,12 +892,22 @@ cmd_electrs() {
   esac
 }
 
-# Idempotently patches ~/.sparrow/config so Sparrow points at the given
+# Sparrow's config file for the current network. Test networks use a Sparrow
+# home of their own ('--dir' in cmd_sparrow), with a subdirectory per network.
+bitstack_sparrow_config() {
+  if [[ "${BITSTACK_NETWORK}" == "mainnet" ]]; then
+    printf '%s/.sparrow/config' "${BITSTACK_NODE_HOME}"
+  else
+    printf '%s/sparrow/%s/config' "${BITSTACK_DATA_DIR}/${BITSTACK_NETWORK}" "${BITSTACK_NETWORK}"
+  fi
+}
+
+# Idempotently patches Sparrow's config so Sparrow points at the given
 # Electrum server on next launch, preserving every other Sparrow preference
 # (wallet list, theme, etc.) already in that file.
 bitstack_write_sparrow_server() {
   local url="$1" cfg tmp
-  cfg="${BITSTACK_NODE_HOME}/.sparrow/config"
+  cfg="$(bitstack_sparrow_config)"
   mkdir -p "$(dirname "${cfg}")"
   tmp="$(mktemp)"
   if [[ -f "${cfg}" ]]; then
@@ -930,7 +958,7 @@ bitstack_detect_os_theme() {
 # if jq itself is missing, which cmd_sparrow already guards against.
 bitstack_write_sparrow_theme() {
   local theme="$1" cfg tmp
-  cfg="${BITSTACK_NODE_HOME}/.sparrow/config"
+  cfg="$(bitstack_sparrow_config)"
   [[ -f "${cfg}" ]] || return 0
   tmp="$(mktemp)"
   jq --arg theme "${theme}" '.theme=$theme' "${cfg}" > "${tmp}"
@@ -1025,6 +1053,7 @@ cmd_sparrow() {
   done
 
   bitstack_require_node_user
+  bitstack_require_network_match
   bitstack_ensure_sparrow_installed
 
   # Always verified against the live service, even for an explicit
@@ -1062,7 +1091,10 @@ cmd_sparrow() {
   else
     info "Launching Sparrow (${target}: ${electrum_url})"
   fi
-  exec "${BITSTACK_SPARROW_DIR}/bin/Sparrow"
+  local -a opts=()
+  [[ "${BITSTACK_NETWORK}" == "mainnet" ]] \
+    || opts=(--dir "${BITSTACK_DATA_DIR}/${BITSTACK_NETWORK}/sparrow" --network "${BITSTACK_NETWORK}")
+  exec "${BITSTACK_SPARROW_DIR}/bin/Sparrow" "${opts[@]}"
 }
 
 # Idempotently ensures the deployed bitcoin.conf carries the one setting
@@ -1083,7 +1115,8 @@ bitstack_ensure_bitcoin_conf_bisq() {
   grep -qE '^peerbloomfilters=1[[:space:]]*$' "${conf}" && return 0
 
   info "Enabling peerbloomfilters in ${conf} (required by Bisq's SPV wallet)"
-  printf '\n# required by Bisq (SPV wallet bloom filtering)\npeerbloomfilters=1\n' >> "${conf}"
+  # At the top: the end of the file may belong to a [section] for a test network.
+  sed -i '1i # required by Bisq (SPV wallet bloom filtering)\npeerbloomfilters=1\n' "${conf}"
 
   if bitstack_stack_exists "${BITSTACK_STACK_NAME}"; then
     warn "bitcoind is running with the old config -- run 'bitstack restart' to apply peerbloomfilters=1."
@@ -1152,6 +1185,8 @@ cmd_bisq() {
   (( $# == 0 )) || err "bitstack bisq: unexpected argument: $1 (see: bitstack bisq help)"
 
   bitstack_require_node_user
+  bitstack_require_mainnet bisq
+  bitstack_require_network_match
   bitstack_ensure_bitcoin_conf_bisq
   bitstack_ensure_bisq_installed
 
@@ -1274,6 +1309,7 @@ bitstack_write_phoenixd_seed() {
 bitstack_deploy_phoenixd() {
   local seed_entry="$1" seed_words="" export_entry="" seed_file="${BITSTACK_PHOENIXD_DIR}/seed.dat"
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
+  bitstack_require_network_match
 
   [[ "${BITSTACK_NETWORK}" =~ ^(mainnet|testnet)$ ]] \
     || err "phoenixd does not support ${BITSTACK_NETWORK}, only mainnet and testnet."
@@ -1394,6 +1430,7 @@ cmd_phoenixd_restart() {
   help_requested "${1:-}" && { help_phoenixd; return 0; }
   (( $# == 0 )) || err "bitstack phoenixd restart: unexpected argument: $1 (see: bitstack phoenixd help)"
 
+  bitstack_require_network_match
   cmd_phoenixd_down
   cmd_phoenixd_up
 }
@@ -1433,6 +1470,7 @@ cmd_phoenix_cli() {
 
   bitstack_require_node_user
   bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}" || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd up' first."
+  bitstack_require_network_match
 
   local container
   container="$(bitstack_phoenixd_container)"
@@ -1451,6 +1489,7 @@ cmd_phoenix_cli() {
 # lightningd talks to bitcoind over that network.
 bitstack_deploy_clightning() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_CLN_SIBLINGS
+  bitstack_require_network_match
 
   # lightningd needs an answer from bitcoind, so allow time for a cold start.
   local rpc_timeout=60
@@ -1481,6 +1520,8 @@ bitstack_deploy_clightning() {
   info "Deploying stack '${BITSTACK_CLN_STACK_NAME}' (lightningd ${clightning_version})"
   CLIGHTNING_VERSION="${clightning_version}" \
     CLIGHTNING_DIR="${BITSTACK_CLIGHTNING_DIR}" \
+    DAEMON_NETWORK="${BITSTACK_DAEMON_NETWORK}" \
+    CLN_PORT="${BITSTACK_CLN_PORT}" \
     BITCOIN_DIR="${BITSTACK_BITCOIN_DIR}" \
     BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
@@ -1492,14 +1533,14 @@ bitstack_deploy_clightning() {
   local container node_id=""
   if container="$(bitstack_wait_clightning_rpc "${rpc_timeout}")"; then
     if command -v jq >/dev/null 2>&1; then
-      node_id="$(docker exec "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo 2>/dev/null | jq -r '.id' 2>/dev/null)"
+      node_id="$(docker exec "$container" lightning-cli --network="${BITSTACK_DAEMON_NETWORK}" --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo 2>/dev/null | jq -r '.id' 2>/dev/null)"
     fi
     cat <<INFO
 
 Stack:  docker stack services ${BITSTACK_CLN_STACK_NAME}
 Logs:   bitstack clightning logs -f
 CLI:    bitstack clightning-cli <command> [args...]
-Node:   ${node_id:-unknown}@<this host>:9735
+Node:   ${node_id:-unknown}@<this host>:${BITSTACK_CLN_PORT}
 
 INFO
   else
@@ -1528,6 +1569,7 @@ cmd_clightning_restart() {
   help_requested "${1:-}" && { help_clightning; return 0; }
   (( $# == 0 )) || err "bitstack clightning restart: unexpected argument: $1 (see: bitstack clightning help)"
 
+  bitstack_require_network_match
   cmd_clightning_down
   cmd_clightning_up
 }
@@ -1567,13 +1609,14 @@ cmd_clightning() {
 cmd_clightning_cli() {
   bitstack_require_node_user
   bitstack_stack_exists "${BITSTACK_CLN_STACK_NAME}" || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning up' first."
+  bitstack_require_network_match
 
   local container
   container="$(bitstack_clightning_container)"
   [[ -n "$container" ]] \
     || err "lightningd container not found (stack up but service not ready?) -- check: docker service ps ${BITSTACK_CLN_STACK_NAME}_lightningd"
 
-  docker exec -i "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" "$@"
+  docker exec -i "$container" lightning-cli --network="${BITSTACK_DAEMON_NETWORK}" --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" "$@"
 }
 
 # Build a multisig wallet descriptor from hardware wallet key exports.
@@ -1598,6 +1641,8 @@ cmd_multisig() {
   (( ${#args[@]} >= 2 )) || err "bitstack multisig: needs a quorum and a path, e.g. 'bitstack multisig 2of3 ~/keys'"
 
   bitstack_require_node_user
+  bitstack_require_mainnet multisig
+  bitstack_require_network_match
   command -v jq >/dev/null 2>&1 || err "jq is required -- run ./setup.sh first."
   command -v python3 >/dev/null 2>&1 || err "python3 is required -- run ./setup.sh first."
 
@@ -1652,6 +1697,9 @@ main() {
   local argv=()
   _as_cli_parse_global_flags argv "$@"
   set -- "${argv[@]}"
+
+  # Help must work even if the settings file has a mistake in it.
+  case "${1:-}" in ""|help|-h|--help) ;; *) bitstack_load_env ;; esac
 
   bitstack_require_docker_group
 

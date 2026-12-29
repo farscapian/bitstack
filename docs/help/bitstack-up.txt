@@ -12,6 +12,8 @@ Examples:
   bitstack electrs show   # Then print the onion address
 
 Notes:
+  - The network comes from ~/.bitstack/.env (see 'bitstack help').
+  - On regtest, electrs waits until you mine a block.
   - The onion address is sensitive, so 'up' does not print it.
   - To deploy only one stack, use 'bitstack bitcoind up' or
     'bitstack electrs up'.

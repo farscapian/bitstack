@@ -40,6 +40,40 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 - The files take their variables from the environment (listed at the top of
   each); `bitstack.sh` sets them and builds the images first.
 
+## Settings
+
+`~/.bitstack/.env` holds the user's settings. `bitstack_load_env` reads it on
+every invocation except top-level help, and first creates it from
+`bitstack_default_env` if it is missing. It never exists in the repo. It is
+parsed, not sourced. Unknown keys and bad values are errors, never ignored. The
+process environment does not override individual settings. To add a setting, add it to
+`bitstack_default_env` and to the `case` in `bitstack_load_env`.
+
+Set `BITSTACK_ENV=/path/to/env` to read another file instead, for one command
+or a whole shell. That file must already exist; it is never created. It only
+selects the settings: data directories stay the same.
+
+| Key | Values | Default |
+|-----|--------|---------|
+| `BTC_NETWORK` | `mainnet`, `testnet` (testnet3), `regtest` | `mainnet` |
+
+- `bitstack_set_network` derives everything that depends on the network: data
+  directories, ports, and each daemon's name for the network.
+- Mainnet data stays in `~/.bitcoin`, `~/.phoenix`, and `~/.bitstack/*`. Test
+  networks keep all theirs in `~/.bitstack/<network>/`, so `reset` on one
+  cannot touch mainnet. Paths elsewhere in this document are the mainnet ones.
+- One network runs at a time. Commands that deploy, query, or delete refuse to
+  run if the deployed bitcoind is on another network
+  (`bitstack_require_network_match`); `down`, `restart`, and `logs` still work.
+- P2P ports are each network's usual ones. RPC (8332) and Electrum (50001) are
+  the same on all.
+- `bisq` and `multisig` only support mainnet, `phoenixd` mainnet and testnet.
+- Bitcoin Core 32 warns that testnet3 is deprecated and will be removed in an
+  upcoming release. `bitstack up` always builds the latest Core, so `testnet`
+  will break then. phoenixd 0.9.5 has no testnet4 to move to.
+- On regtest, electrs waits until bitcoind leaves initial block download, which
+  needs at least one freshly mined block.
+
 ## Commands
 
 Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
@@ -296,15 +330,13 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       `seed.dat` is never replaced: the same seed is a no-op, a different one
       an error. The words must never reach a command line or the output.
     - `--words` with no name (or an empty one) uses `bitstack/<network>/seed0`,
-      where the network is `BITSTACK_NETWORK` in `bitstack-common.sh`. If that
+      where the network is `BTC_NETWORK` (see "Settings"). If that
       entry is missing on testnet, phoenixd generates the seed as usual and
       `bitstack_export_phoenixd_seed` copies it from `seed.dat` to pass after
       the deploy; bitstack has no seed generator of its own. On mainnet a
       generated seed SHALL NEVER be stored in pass; the user is asked for one.
-    - `BITSTACK_NETWORK` is `mainnet`, the only network the stacks support. It
-      is not overridable from the environment, so it cannot claim a test
-      network while mainnet is deployed. It is passed to phoenixd as `--chain`.
-      phoenixd has no regtest, so `phoenixd up` refuses it.
+    - The network is passed to phoenixd as `--chain`. phoenixd has no regtest,
+      so `phoenixd up` refuses it.
     - Two instances must never share a wallet: the stack runs one replica in
       the whole swarm, and replaces it stop-first. Swarm has no hard cap, so
       never `docker service scale` it; `bitstack phoenixd up` sets it back to

@@ -17,5 +17,6 @@ Examples:
   bitstack clightning logs -f
 
 Notes:
-  Node data, including the wallet seed, is kept in ~/.bitstack/clightning.
+  Node data, including the wallet seed, is kept in ~/.bitstack/clightning
+  (~/.bitstack/<network>/clightning on a test network).
   Control the node with 'bitstack clightning-cli'.

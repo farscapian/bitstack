@@ -11,14 +11,10 @@
 
 BITSTACK_NODE_USER="${BITSTACK_NODE_USER:-$(id -un)}"
 BITSTACK_NODE_HOME="/home/${BITSTACK_NODE_USER}"
-BITSTACK_BITCOIN_DIR="${BITSTACK_NODE_HOME}/.bitcoin"      # bind-mounted into containers
-# electrs' index and the tor hidden-service key material -- host bind mounts
-# (not docker volumes), so they're visible/backupable like ~/.bitcoin is.
 BITSTACK_DATA_DIR="${BITSTACK_NODE_HOME}/.bitstack"
-BITSTACK_ELECTRS_DB_DIR="${BITSTACK_DATA_DIR}/electrs-db"
-BITSTACK_ONION_DIR="${BITSTACK_DATA_DIR}/onion"
-BITSTACK_CLIGHTNING_DIR="${BITSTACK_DATA_DIR}/clightning"     # bind-mounted into the lightningd container
-BITSTACK_PHOENIXD_DIR="${BITSTACK_NODE_HOME}/.phoenix"       # bind-mounted into the phoenixd container
+# User settings, read on every invocation (bitstack_load_env). The environment
+# variable BITSTACK_ENV selects another file.
+BITSTACK_ENV_FILE="${BITSTACK_ENV:-${BITSTACK_DATA_DIR}/.env}"
 # One swarm stack per file in stacks/. The bitcoind stack has the bare name: it
 # owns the overlay network (bitstack_btc) that the others join as external, so
 # it must be deployed first and removed last.
@@ -27,22 +23,118 @@ BITSTACK_ELECTRUM_STACK_NAME="${BITSTACK_STACK_NAME}-electrum"  # stacks/electru
 BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"            # stacks/clightning.yml
 BITSTACK_PHOENIXD_STACK_NAME="${BITSTACK_STACK_NAME}-phoenixd"  # stacks/phoenixd.yml
 BITSTACK_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc"
-# mainnet, testnet, or regtest. Describes what the stack files deploy, so it is
-# deliberately not overridable from the environment: a seed
-# phoenixd generated may be stored in pass on testnet, but never on mainnet. Only mainnet is
-# deployed today (electrum.yml and bitcoin.conf are fixed to it).
-BITSTACK_NETWORK="mainnet"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_BISQ_DIR="/opt/bisq"
 # Canonical, independent-of-GitHub source for Bisq's release-signing public
 # key (same reasoning as Sparrow's keybase.io fetch: verify against a key
 # fetched somewhere other than the artifact host itself).
 BITSTACK_BISQ_SIGNING_KEY_URL="https://bisq.network/pubkey/E222AA02.asc"
-# Last-known onion hostname 'bitstack up'/'bitstack electrs show' queried
-# from the running tor service. Lets 'bitstack sparrow' resolve an onion
-# address on a client host that does not run the stack itself (copy this
-# file there).
-BITSTACK_ONION_FILE="${BITSTACK_ROOT}/.bitstack-onion"
+# Select network $1 (mainnet, testnet, or regtest) and everything that depends
+# on it. Each network has its own data directories, so nothing done on a test
+# network ('bitstack reset' above all) can touch mainnet data. Mainnet keeps
+# the paths it had before other networks were supported. testnet is testnet3,
+# the only test network phoenixd knows.
+# shellcheck disable=SC2034  # used by bitstack.sh
+bitstack_set_network() {
+  local dir="${BITSTACK_DATA_DIR}"
+  case "$1" in
+    mainnet) BITSTACK_CHAIN=main BITSTACK_DAEMON_NETWORK=bitcoin BITSTACK_P2P_PORT=8333 BITSTACK_CLN_PORT=9735 ;;
+    testnet) BITSTACK_CHAIN=test BITSTACK_DAEMON_NETWORK=testnet BITSTACK_P2P_PORT=18333 BITSTACK_CLN_PORT=19735 ;;
+    regtest) BITSTACK_CHAIN=regtest BITSTACK_DAEMON_NETWORK=regtest BITSTACK_P2P_PORT=18444 BITSTACK_CLN_PORT=19846 ;;
+    *) return 1 ;;
+  esac
+  BITSTACK_NETWORK="$1"
+  # All bind-mounted into containers, so they are visible and easy to back up.
+  if [[ "$1" == "mainnet" ]]; then
+    BITSTACK_BITCOIN_DIR="${BITSTACK_NODE_HOME}/.bitcoin"
+    BITSTACK_PHOENIXD_DIR="${BITSTACK_NODE_HOME}/.phoenix"
+    # Last-known onion hostname, cached by 'bitstack up' and 'bitstack electrs
+    # show'. Lets 'bitstack sparrow' resolve an onion address on a client host
+    # that does not run the stack itself (copy this file there).
+    BITSTACK_ONION_FILE="${BITSTACK_ROOT}/.bitstack-onion"
+  else
+    dir+="/$1"
+    BITSTACK_BITCOIN_DIR="${dir}/bitcoin"
+    BITSTACK_PHOENIXD_DIR="${dir}/phoenixd"
+    BITSTACK_ONION_FILE="${dir}/onion-hostname"
+  fi
+  BITSTACK_ELECTRS_DB_DIR="${dir}/electrs-db"
+  BITSTACK_ONION_DIR="${dir}/onion"
+  BITSTACK_CLIGHTNING_DIR="${dir}/clightning"
+}
+bitstack_set_network mainnet
+
+# Contents of a new BITSTACK_ENV_FILE. Kept here, not as a file in the repo: the
+# settings file is only ever created in ~/.bitstack.
+bitstack_default_env() {
+  cat <<'ENV'
+# bitstack settings, read by every 'bitstack' command.
+# KEY=value, one per line. This file is parsed, not run as a shell script.
+
+# Bitcoin network: mainnet, testnet (testnet3), or regtest.
+# Each network keeps its own data. After changing this while the node is
+# running, run 'bitstack down' and then 'bitstack up'.
+BTC_NETWORK=mainnet
+ENV
+}
+
+# Read BITSTACK_ENV_FILE, creating it with the defaults if it does not exist. A
+# file named by BITSTACK_ENV is never created: a missing one is likely a typo.
+# Parsed rather than sourced, so it cannot run code. A mistake is an error, not
+# a fallback to the default: that could act on mainnet by surprise.
+bitstack_load_env() {
+  local file="${BITSTACK_ENV_FILE}" line key value n=0
+  if [[ ! -e "${file}" ]]; then
+    [[ -z "${BITSTACK_ENV:-}" ]] || err "BITSTACK_ENV: no such file: ${file}"
+    # Other users are refused later, by bitstack_require_node_user.
+    [[ "$(id -un)" == "${BITSTACK_NODE_USER}" ]] || return 0
+    mkdir -p "${BITSTACK_DATA_DIR}"
+    ( umask 077; bitstack_default_env >"${file}" ) \
+      || err "Could not create ${file}"
+    info "Created ${file} with default settings"
+  fi
+  [[ -f "${file}" && -r "${file}" ]] || err "Cannot read ${file}"
+
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    (( n += 1 ))
+    line="${line%$'\r'}"
+    [[ ! "${line}" =~ ^[[:space:]]*(#|$) ]] || continue
+    [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=([^#]*)(#.*)?$ ]] \
+      || err "${file}:${n}: expected KEY=value"
+    key="${BASH_REMATCH[1]^^}"
+    value="${BASH_REMATCH[2]}"
+    value="${value%"${value##*[![:space:]]}"}"
+    if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    case "${key}" in
+      BTC_NETWORK)
+        bitstack_set_network "${value}" \
+          || err "${file}:${n}: BTC_NETWORK must be mainnet, testnet, or regtest, not '${value}'" ;;
+      *) err "${file}:${n}: unknown setting: ${key}" ;;
+    esac
+  done <"${file}"
+}
+
+# Network the deployed bitcoind service runs; empty if it is not deployed.
+# Deployments made before networks were configurable have no -chain argument.
+bitstack_deployed_network() {
+  local args
+  args="$(docker service inspect "${BITSTACK_STACK_NAME}_bitcoind" \
+    --format '{{join .Spec.TaskTemplate.ContainerSpec.Args " "}}' 2>/dev/null)" || return 0
+  case " ${args} " in
+    *" -chain=test "*)    printf 'testnet' ;;
+    *" -chain=regtest "*) printf 'regtest' ;;
+    *)                    printf 'mainnet' ;;
+  esac
+}
+
+# Fail if the node is running on another network than the configured one.
+# Needed by everything that deploys, queries, or deletes; not by 'down'.
+bitstack_require_network_match() {
+  local deployed
+  deployed="$(bitstack_deployed_network)"
+  [[ -z "${deployed}" || "${deployed}" == "${BITSTACK_NETWORK}" ]] \
+    || err "The node is running on ${deployed}, but ${BITSTACK_ENV_FILE} says ${BITSTACK_NETWORK} -- run 'bitstack down' first to switch, or change BTC_NETWORK back."
+}
 
 # fallbacks used if the GitHub API is unreachable
 BITSTACK_BITCOIN_FALLBACK="32.1"
@@ -226,7 +318,7 @@ bitstack_wait_clightning_rpc() {
   while true; do
     container="$(bitstack_clightning_container)"
     if [[ -n "$container" ]] \
-        && docker exec "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo >/dev/null 2>&1; then
+        && docker exec "$container" lightning-cli --network="${BITSTACK_DAEMON_NETWORK}" --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo >/dev/null 2>&1; then
       printf '%s' "$container"
       return 0
     fi

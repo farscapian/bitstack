@@ -16,5 +16,8 @@ Examples:
   bitstack sparrow         # Pick the connection automatically
   bitstack sparrow onion   # Always connect over Tor
 
+On a test network, Sparrow uses separate settings and wallets, kept in
+~/.bitstack/<network>/sparrow.
+
 To use onion from another machine, copy .bitstack-onion from the node's
 bitstack repo into the bitstack repo on that machine.

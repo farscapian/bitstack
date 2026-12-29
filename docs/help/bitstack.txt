@@ -29,4 +29,17 @@ Global Options (valid anywhere on the command line):
   --timestamp         Prefix each line with an ISO datetime
   --log-id=<id>       Copy output to ~/.agentstack/logs/bitstack-<id>.log
 
+Settings:
+  Every command reads ~/.bitstack/.env, which is created with these defaults
+  the first time it is needed:
+
+    BTC_NETWORK=mainnet     mainnet, testnet (testnet3), or regtest
+
+  To switch networks, edit the file, then run 'bitstack down' and 'bitstack up'.
+  Each network keeps its own data: test networks in ~/.bitstack/<network>/,
+  mainnet in the locations given in each command's help.
+
+  To use another settings file, which must already exist:
+    BITSTACK_ENV=/path/to/env bitstack <command>
+
 First-time setup: run ./setup.sh from the bitstack repo.

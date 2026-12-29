@@ -16,5 +16,8 @@ Examples:
   bitstack reset      # Asks twice before deleting ~/.bitcoin
   bitstack reset -f   # Deletes without asking
 
+Only the network set in ~/.bitstack/.env is affected. For a test network, the
+node data is in ~/.bitstack/<network>/bitcoin instead of ~/.bitcoin.
+
 Note: the stack is stopped and the electrs index deleted before the prompts, so
 answering no only protects ~/.bitcoin.

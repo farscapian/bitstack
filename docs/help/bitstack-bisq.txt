@@ -8,5 +8,6 @@ Usage:
   bitstack bisq
 
 Notes:
+  - Only available on mainnet.
   - Adds peerbloomfilters=1 to ~/.bitcoin/bitcoin.conf if missing. If prompted,
     run 'bitstack restart' to apply it.

@@ -4,11 +4,12 @@
 #
 # Interpolated at deploy time from the environment:
 #   CLIGHTNING_VERSION  CLIGHTNING_DIR  BITCOIN_DIR  BTC_NETWORK_NAME
+#   DAEMON_NETWORK  CLN_PORT
 services:
   lightningd:
     image: local/clightning:${CLIGHTNING_VERSION}
     command:
-      - --network=bitcoin
+      - --network=${DAEMON_NETWORK}
       - --bitcoin-datadir=${BITCOIN_DIR}
       - --bitcoin-rpcconnect=bitcoind
       - --bitcoin-rpcport=8332
@@ -18,8 +19,8 @@ services:
       - ${BITCOIN_DIR}:${BITCOIN_DIR}:ro   # read the .cookie only
       - ${CLIGHTNING_DIR}:${CLIGHTNING_DIR}
     ports:
-      - target: 9735
-        published: 9735
+      - target: ${CLN_PORT}
+        published: ${CLN_PORT}
         protocol: tcp
         mode: host
     networks: [btc]

@@ -19,7 +19,7 @@ Options:
                   With 'up': create the wallet from your own BIP39 seed words,
                   kept in pass at bitstack/phoenixd/<seed_name>. Asks you to
                   add them if they are not there. Without a name, uses
-                  bitstack/<network>/seed0 (now bitstack/mainnet/seed0)
+                  bitstack/<network>/seed0 (bitstack/mainnet/seed0 on mainnet)
 
 Examples:
   bitstack phoenixd up
@@ -27,11 +27,13 @@ Examples:
   bitstack phoenixd logs -f
 
 Notes:
+  Only available on mainnet and testnet.
   phoenixd is not usable until bitcoind and electrs have synced.
   The first run asks you to confirm before it creates a wallet.
   On mainnet, a generated seed is never stored in pass: you provide the words.
   --words never replaces an existing wallet. Seeds that need a BIP39
   passphrase are not supported.
-  Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
+  Wallet data is kept in ~/.phoenix, or ~/.bitstack/testnet/phoenixd on testnet.
+  Back up the seed.dat file in it.
   Control the node with 'bitstack phoenix-cli'.
   Stop phoenixd before 'bitstack restart' or 'bitstack reset'.
