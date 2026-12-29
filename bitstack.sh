@@ -1192,8 +1192,27 @@ INFO
   [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
 }
 
-# Make sure pass entry $1 exists, offering to add it if not. Tests for the file
-# because 'pass show' fails the same way for a missing entry and a locked key.
+# Pass entry used when --words is given without a name.
+bitstack_default_seed_entry() { printf 'bitstack/%s/seed0' "${BITSTACK_NETWORK}"; }
+
+# Store a newly generated seed at pass entry $1. Test networks only: a mainnet
+# seed must always come from the user. bip39-check.py enforces the same rule.
+bitstack_generate_seed_entry() {
+  local entry="$1" words
+  case "${BITSTACK_NETWORK}" in
+    regtest|testnet) ;;
+    *) err "Seeds are never generated for ${BITSTACK_NETWORK} -- add your own: pass insert ${entry}" ;;
+  esac
+  words="$(python3 "${SCRIPT_DIR}/scripts/bip39-check.py" --generate "${BITSTACK_NETWORK}")" \
+    || err "Could not generate a seed for ${entry}"
+  printf '%s\n' "${words}" | pass insert -m "${entry}" >/dev/null \
+    || err "Could not store the generated seed in pass at ${entry}"
+  ok "Generated a ${BITSTACK_NETWORK} seed and stored it in pass at ${entry}"
+}
+
+# Make sure pass entry $1 exists. If not, offer to add it, or generate it if it
+# is the default entry of a test network. Tests for the file because 'pass show'
+# fails the same way for a missing entry and a locked key.
 bitstack_ensure_pass_entry() {
   local entry="$1"
   command -v pass >/dev/null 2>&1 \
@@ -1202,6 +1221,13 @@ bitstack_ensure_pass_entry() {
   [[ ! -f "${store}/${entry}.gpg" ]] || return 0
   [[ -f "${store}/.gpg-id" ]] \
     || err "The pass password store is not set up -- run: pass init <gpg-id>"
+
+  if [[ "${BITSTACK_NETWORK}" != "mainnet" && "${entry}" == "$(bitstack_default_seed_entry)" ]]; then
+    [[ ! -e "${BITSTACK_PHOENIXD_DIR}/seed.dat" ]] \
+      || err "${BITSTACK_PHOENIXD_DIR} already holds a wallet, so no seed was generated for ${entry} -- run 'bitstack phoenixd up' without --words to use it."
+    bitstack_generate_seed_entry "${entry}"
+    return 0
+  fi
 
   warn "No seed words found in pass at ${entry}."
   { : </dev/tty; } 2>/dev/null || err "Add them first: pass insert ${entry}"
@@ -1245,6 +1271,9 @@ bitstack_write_phoenixd_seed() {
 bitstack_deploy_phoenixd() {
   local seed_entry="$1" seed_words="" seed_file="${BITSTACK_PHOENIXD_DIR}/seed.dat"
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
+
+  [[ "${BITSTACK_NETWORK}" =~ ^(mainnet|testnet)$ ]] \
+    || err "phoenixd does not support ${BITSTACK_NETWORK}, only mainnet and testnet."
 
   # Earlier versions ran phoenixd in the foreground as a container of this
   # name. Two instances must never share a wallet.
@@ -1297,6 +1326,7 @@ bitstack_deploy_phoenixd() {
   info "Deploying stack '${BITSTACK_PHOENIXD_STACK_NAME}' (phoenixd ${phoenixd_version})"
   PHOENIXD_VERSION="${image_version}" \
     PHOENIXD_DIR="${BITSTACK_PHOENIXD_DIR}" \
+    PHOENIXD_CHAIN="${BITSTACK_NETWORK}" \
     BTC_NETWORK_NAME="${BITSTACK_NETWORK_NAME}" \
     docker stack deploy --resolve-image never \
     -c "${SCRIPT_DIR}/stacks/phoenixd.yml" "${BITSTACK_PHOENIXD_STACK_NAME}"
@@ -1324,6 +1354,9 @@ cmd_phoenixd_up() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       help|-h|--help) help_phoenixd; return 0 ;;
+      --words|--words=)
+        seed_entry="$(bitstack_default_seed_entry)"
+        shift ;;
       --words=*)
         seed_name="${1#*=}"
         # Also keeps the name from leaving bitstack/phoenixd/ in the store.
@@ -1331,7 +1364,6 @@ cmd_phoenixd_up() {
           || err "bitstack phoenixd up: --words takes the name of a pass entry, made of letters, digits, '.', '_' and '-' (not the words themselves)"
         seed_entry="bitstack/phoenixd/${seed_name}"
         shift ;;
-      --words) err "bitstack phoenixd up: use --words=<seed_name> (see: bitstack phoenixd help)" ;;
       *) err "bitstack phoenixd up: unexpected argument: $1 (see: bitstack phoenixd help)" ;;
     esac
   done

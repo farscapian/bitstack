@@ -27,6 +27,11 @@ BITSTACK_ELECTRUM_STACK_NAME="${BITSTACK_STACK_NAME}-electrum"  # stacks/electru
 BITSTACK_CLN_STACK_NAME="${BITSTACK_STACK_NAME}-cln"            # stacks/clightning.yml
 BITSTACK_PHOENIXD_STACK_NAME="${BITSTACK_STACK_NAME}-phoenixd"  # stacks/phoenixd.yml
 BITSTACK_NETWORK_NAME="${BITSTACK_STACK_NAME}_btc"
+# mainnet, testnet, or regtest. Describes what the stack files deploy, so it is
+# deliberately not overridable from the environment: seeds are generated
+# automatically on the test networks and never on mainnet. Only mainnet is
+# deployed today (electrum.yml and bitcoin.conf are fixed to it).
+BITSTACK_NETWORK="mainnet"
 BITSTACK_SPARROW_DIR="/opt/sparrow"
 BITSTACK_BISQ_DIR="/opt/bisq"
 # Canonical, independent-of-GitHub source for Bisq's release-signing public

@@ -4,7 +4,7 @@
 # connects to electrs, so bitcoind.yml and electrum.yml must be up first.
 #
 # Interpolated at deploy time from the environment:
-#   PHOENIXD_VERSION  PHOENIXD_DIR  BTC_NETWORK_NAME
+#   PHOENIXD_VERSION  PHOENIXD_DIR  PHOENIXD_CHAIN  BTC_NETWORK_NAME
 services:
   phoenixd:
     image: local/phoenixd:${PHOENIXD_VERSION}
@@ -14,6 +14,7 @@ services:
     # 'bitstack phoenixd up' asks for the same confirmation before it deploys.
     command:
       - --agree-to-terms-of-service
+      - --chain=${PHOENIXD_CHAIN}
     volumes:
       - ${PHOENIXD_DIR}:/data
     # No published ports: phoenixd only makes outbound connections, and its

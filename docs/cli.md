@@ -295,6 +295,15 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       because phoenixd would restart forever on an invalid seed. An existing
       `seed.dat` is never replaced: the same seed is a no-op, a different one
       an error. The words must never reach a command line or the output.
+    - `--words` with no name (or an empty one) uses `bitstack/<network>/seed0`,
+      where the network is `BITSTACK_NETWORK` in `bitstack-common.sh`. If that
+      entry is missing, it is generated on testnet and regtest. On mainnet a
+      seed SHALL NEVER be generated and stored; the user is asked for one. Both
+      `bitstack_generate_seed_entry` and `bip39-check.py --generate` enforce it.
+    - `BITSTACK_NETWORK` is `mainnet`, the only network the stacks support. It
+      is not overridable from the environment, so it cannot claim a test
+      network while mainnet is deployed. It is passed to phoenixd as `--chain`.
+      phoenixd has no regtest, so `phoenixd up` refuses it.
     - Two instances must never share a wallet: the stack runs one replica in
       the whole swarm, and replaces it stop-first. Swarm has no hard cap, so
       never `docker service scale` it; `bitstack phoenixd up` sets it back to
