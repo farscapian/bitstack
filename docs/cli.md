@@ -288,6 +288,13 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       service has no terminal to answer them. So the stack passes
       `--agree-to-terms-of-service`, and `bitstack phoenixd up` asks for the
       confirmation itself when `~/.phoenix/seed.dat` does not exist.
+    - `--words=<seed_name>` writes `seed.dat` from the first line of pass entry
+      `bitstack/phoenixd/<seed_name>` before deploying; phoenixd uses an
+      existing `seed.dat` as is. A missing entry is offered to be added with
+      `pass insert`. The words are checked first (`scripts/bip39-check.py`),
+      because phoenixd would restart forever on an invalid seed. An existing
+      `seed.dat` is never replaced: the same seed is a no-op, a different one
+      an error. The words must never reach a command line or the output.
     - Two instances must never share a wallet: the stack runs one replica in
       the whole swarm, and replaces it stop-first. Swarm has no hard cap, so
       never `docker service scale` it; `bitstack phoenixd up` sets it back to

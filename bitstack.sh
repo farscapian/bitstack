@@ -1162,13 +1162,16 @@ cmd_bisq() {
 # phoenixd's own first-run prompts need a terminal, which a swarm service does
 # not have, so stacks/phoenixd.yml passes --agree-to-terms-of-service and this
 # asks instead. phoenixd writes seed.dat on its first start, so an existing
-# one means the wallet was already set up.
+# one means the wallet was already set up. $1 is the pass entry the wallet will
+# be seeded from, or empty if phoenixd generates the seed.
 bitstack_confirm_phoenixd_wallet() {
   [[ ! -e "${BITSTACK_PHOENIXD_DIR}/seed.dat" ]] || return 0
 
+  local source="phoenixd will create one"
+  [[ -z "$1" ]] || source="one will be set up from pass entry $1"
   cat <<INFO
 
-No wallet found in ${BITSTACK_PHOENIXD_DIR}; phoenixd will create one.
+No wallet found in ${BITSTACK_PHOENIXD_DIR}; ${source}.
 
   - phoenixd is self-custodial: you alone are responsible for your funds.
   - Back up ${BITSTACK_PHOENIXD_DIR}/seed.dat once it is created, or you risk
@@ -1189,11 +1192,58 @@ INFO
   [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
 }
 
+# Make sure pass entry $1 exists, offering to add it if not. Tests for the file
+# because 'pass show' fails the same way for a missing entry and a locked key.
+bitstack_ensure_pass_entry() {
+  local entry="$1"
+  command -v pass >/dev/null 2>&1 \
+    || err "--words needs pass -- install it with: sudo apt-get install pass"
+  local store="${PASSWORD_STORE_DIR:-${HOME}/.password-store}"
+  [[ ! -f "${store}/${entry}.gpg" ]] || return 0
+  [[ -f "${store}/.gpg-id" ]] \
+    || err "The pass password store is not set up -- run: pass init <gpg-id>"
+
+  warn "No seed words found in pass at ${entry}."
+  { : </dev/tty; } 2>/dev/null || err "Add them first: pass insert ${entry}"
+  local reply=""
+  read -r -p "Add them now? [y/N]: " reply </dev/tty || true
+  [[ "${reply,,}" =~ ^y(es)?$ ]] || err "Nothing added. To add them yourself: pass insert ${entry}"
+  info "Enter all the words on one line, separated by spaces. They are not shown, and are asked for twice."
+  pass insert "${entry}" </dev/tty || err "Could not add the words -- try: pass insert ${entry}"
+  [[ -f "${store}/${entry}.gpg" ]] || err "Nothing was added at ${entry} -- try: pass insert ${entry}"
+}
+
+# Print the validated seed words from the first line of pass entry $1. For
+# capture only: never let this reach the terminal.
+bitstack_read_seed_words() {
+  local entry="$1" content words
+  content="$(pass show "${entry}")" || err "Could not read ${entry} from pass -- check: pass show ${entry}"
+  # printf is a builtin, so the words never appear in a process list
+  words="$(printf '%s\n' "${content%%$'\n'*}" | python3 "${SCRIPT_DIR}/scripts/bip39-check.py")" \
+    || err "The first line of pass entry ${entry} is not a valid BIP39 seed (see above) -- fix it with: pass edit ${entry}"
+  printf '%s' "${words}"
+}
+
+# Create the phoenixd wallet from seed words $1. phoenixd uses an existing
+# seed.dat instead of generating one. ln fails rather than replace a seed.dat
+# that appeared in the meantime.
+bitstack_write_phoenixd_seed() {
+  local seed="${BITSTACK_PHOENIXD_DIR}/seed.dat" tmp
+  tmp="$(mktemp "${BITSTACK_PHOENIXD_DIR}/.seed.XXXXXX")"   # mode 600
+  if ! printf '%s' "$1" >"${tmp}" || ! ln -T "${tmp}" "${seed}"; then
+    rm -f "${tmp}"
+    err "Could not create ${seed}"
+  fi
+  rm -f "${tmp}"
+}
+
 # Builds the local/phoenixd image if needed and deploys stacks/phoenixd.yml as
 # its own swarm stack on the bitcoind stack's overlay network, like
 # bitstack_deploy_clightning. Never a side effect of 'bitstack up', but starts
-# bitcoind and electrs itself if they are not running.
+# bitcoind and electrs itself if they are not running. $1, if not empty, is the
+# pass entry holding the seed words for the wallet.
 bitstack_deploy_phoenixd() {
+  local seed_entry="$1" seed_words="" seed_file="${BITSTACK_PHOENIXD_DIR}/seed.dat"
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
 
   # Earlier versions ran phoenixd in the foreground as a container of this
@@ -1201,7 +1251,22 @@ bitstack_deploy_phoenixd() {
   [[ "$(docker container inspect -f '{{.State.Running}}' phoenixd 2>/dev/null)" != "true" ]] \
     || err "phoenixd is already running outside the stack -- stop it first: docker stop phoenixd"
 
-  bitstack_confirm_phoenixd_wallet
+  if [[ -n "${seed_entry}" ]]; then
+    if [[ ! -e "${seed_file}" ]] && bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}"; then
+      err "phoenixd is running but ${seed_file} is missing -- run 'bitstack phoenixd down' first."
+    fi
+    bitstack_ensure_pass_entry "${seed_entry}"
+    seed_words="$(bitstack_read_seed_words "${seed_entry}")" || exit 1
+    if [[ -e "${seed_file}" ]]; then
+      # An existing seed is never replaced: it may be the only copy.
+      [[ "$(tr -s '[:space:]' ' ' <"${seed_file}" | sed 's/^ //; s/ $//')" == "${seed_words}" ]] \
+        || err "${BITSTACK_PHOENIXD_DIR} already holds a wallet with a different seed. To keep it and start another, run 'bitstack phoenixd down', move ${BITSTACK_PHOENIXD_DIR} somewhere safe, then try again."
+      info "The wallet in ${BITSTACK_PHOENIXD_DIR} already uses the seed from ${seed_entry}"
+      seed_words=""
+    fi
+  fi
+
+  bitstack_confirm_phoenixd_wallet "${seed_entry}"
 
   # phoenixd retries electrs until it answers but opens its API only then, so
   # allow time for a cold start.
@@ -1223,6 +1288,11 @@ bitstack_deploy_phoenixd() {
 
   # Swarm rejects a bind mount whose source does not exist.
   mkdir -p "${BITSTACK_PHOENIXD_DIR}"
+
+  if [[ -n "${seed_words}" ]]; then
+    bitstack_write_phoenixd_seed "${seed_words}"
+    ok "Wallet seeded from pass entry ${seed_entry}"
+  fi
 
   info "Deploying stack '${BITSTACK_PHOENIXD_STACK_NAME}' (phoenixd ${phoenixd_version})"
   PHOENIXD_VERSION="${image_version}" \
@@ -1248,12 +1318,26 @@ INFO
     warn "Check: bitstack info, and bitstack phoenixd logs -f"
   fi
 }
+
 cmd_phoenixd_up() {
-  help_requested "${1:-}" && { help_phoenixd; return 0; }
-  (( $# == 0 )) || err "bitstack phoenixd up: unexpected argument: $1 (see: bitstack phoenixd help)"
+  local seed_name seed_entry=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      help|-h|--help) help_phoenixd; return 0 ;;
+      --words=*)
+        seed_name="${1#*=}"
+        # Also keeps the name from leaving bitstack/phoenixd/ in the store.
+        [[ "${seed_name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+          || err "bitstack phoenixd up: --words takes the name of a pass entry, made of letters, digits, '.', '_' and '-' (not the words themselves)"
+        seed_entry="bitstack/phoenixd/${seed_name}"
+        shift ;;
+      --words) err "bitstack phoenixd up: use --words=<seed_name> (see: bitstack phoenixd help)" ;;
+      *) err "bitstack phoenixd up: unexpected argument: $1 (see: bitstack phoenixd help)" ;;
+    esac
+  done
 
   bitstack_require_node_user
-  bitstack_deploy_phoenixd
+  bitstack_deploy_phoenixd "${seed_entry}"
 }
 
 

@@ -65,7 +65,7 @@ BITSTACK_TOR_IMAGE_VERSION="3"
   BITSTACK_BITCOIND_SIBLINGS=(stacks/bitcoind.yml app_config/bitcoind.Dockerfile app_config/bitcoin.conf app_config/tor.Dockerfile app_config/torrc app_config/tor-entrypoint.sh)
   BITSTACK_ELECTRUM_SIBLINGS=(stacks/electrum.yml app_config/electrs.Dockerfile app_config/tor.Dockerfile app_config/torrc app_config/tor-entrypoint.sh)
   BITSTACK_CLN_SIBLINGS=(stacks/clightning.yml app_config/clightning.Dockerfile)
-  BITSTACK_PHOENIXD_SIBLINGS=(stacks/phoenixd.yml app_config/phoenixd.Dockerfile app_config/phoenixd-entrypoint.sh)
+  BITSTACK_PHOENIXD_SIBLINGS=(stacks/phoenixd.yml app_config/phoenixd.Dockerfile app_config/phoenixd-entrypoint.sh scripts/bip39-check.py scripts/bip39-english.txt)
   BITSTACK_SPARROW_SIBLINGS=(app_config/sparrow-config.json)
 }
 

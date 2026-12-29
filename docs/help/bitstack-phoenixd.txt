@@ -5,7 +5,7 @@ Runs ACINQ's phoenixd against your own electrs, as a separate stack that
 running.
 
 Usage:
-  bitstack phoenixd <command>
+  bitstack phoenixd <command> [options]
 
 Commands:
   up              Deploy the node, and bitcoind and electrs if needed; safe to
@@ -14,13 +14,22 @@ Commands:
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them
 
+Options:
+  --words=<seed_name>
+                  With 'up': create the wallet from your own BIP39 seed words,
+                  kept in pass at bitstack/phoenixd/<seed_name>. Asks you to
+                  add them if they are not there
+
 Examples:
   bitstack phoenixd up
+  bitstack phoenixd up --words=main
   bitstack phoenixd logs -f
 
 Notes:
   phoenixd is not usable until bitcoind and electrs have synced.
   The first run asks you to confirm before it creates a wallet.
+  --words never replaces an existing wallet. Seeds that need a BIP39
+  passphrase are not supported.
   Wallet data is kept in ~/.phoenix. Back up ~/.phoenix/seed.dat.
   Control the node with 'bitstack phoenix-cli'.
   Stop phoenixd before 'bitstack restart' or 'bitstack reset'.
