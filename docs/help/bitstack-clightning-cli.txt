@@ -1,0 +1,15 @@
+bitstack clightning-cli -- Run lightning-cli against the running lightningd
+
+Passes all arguments to lightning-cli inside the lightningd container. Deploy
+the node with 'bitstack clightning up' first.
+
+Usage:
+  bitstack clightning-cli [args...]
+
+Examples:
+  bitstack clightning-cli getinfo
+  bitstack clightning-cli listfunds
+  bitstack clightning-cli help            # lightning-cli's own help
+
+To show this page, use:
+  bitstack help clightning-cli

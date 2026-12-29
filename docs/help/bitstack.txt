@@ -14,6 +14,7 @@ Commands:
   bitcoin-cli         Run bitcoin-cli against the running node
   electrs             Manage electrs and tor alone; logs, onion address
   clightning          Deploy and manage a Core Lightning node
+  clightning-cli      Run lightning-cli against the running lightningd
   phoenixd            Deploy and manage a phoenixd Lightning node
   phoenix-cli         Run phoenix-cli against the running phoenixd
   multisig            Create a multisig wallet from hardware wallet keys

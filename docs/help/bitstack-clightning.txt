@@ -11,12 +11,11 @@ Commands:
   down            Stop the node; its data is kept
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them
-  cli [args...]   Run lightning-cli inside the container
 
 Examples:
   bitstack clightning up
   bitstack clightning logs -f
-  bitstack clightning cli getinfo
-  bitstack clightning cli help      # lightning-cli's own help
 
-Node data, including the wallet seed, is stored in ~/.bitstack/clightning.
+Notes:
+  Node data, including the wallet seed, is kept in ~/.bitstack/clightning.
+  Control the node with 'bitstack clightning-cli'.

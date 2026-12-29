@@ -60,6 +60,7 @@ help_bisq()    { cat_help bitstack-bisq.txt; }
 help_phoenixd() { cat_help bitstack-phoenixd.txt; }
 help_phoenix_cli() { cat_help bitstack-phoenix-cli.txt; }
 help_clightning() { cat_help bitstack-clightning.txt; }
+help_clightning_cli() { cat_help bitstack-clightning-cli.txt; }
 
 bitstack_help_topic() {
   case "${1:-}" in
@@ -78,6 +79,7 @@ bitstack_help_topic() {
     phoenixd) help_phoenixd ;;
     phoenix-cli) help_phoenix_cli ;;
     clightning) help_clightning ;;
+    clightning-cli) help_clightning_cli ;;
     *) err "bitstack: unknown help topic: ${1} (try: bitstack help)" ;;
   esac
 }
@@ -1353,7 +1355,7 @@ bitstack_deploy_clightning() {
 
 Stack:  docker stack services ${BITSTACK_CLN_STACK_NAME}
 Logs:   bitstack clightning logs -f
-CLI:    bitstack clightning cli <command> [args...]
+CLI:    bitstack clightning-cli <command> [args...]
 Node:   ${node_id:-unknown}@<this host>:9735
 
 INFO
@@ -1401,6 +1403,17 @@ cmd_clightning_logs() {
   bitstack_service_logs "${BITSTACK_CLN_STACK_NAME}" lightningd "${follow}" "bitstack clightning up"
 }
 
+cmd_clightning() {
+  case "${1:-}" in
+    ""|help|-h|--help) help_clightning; return 0 ;;
+    up)      shift; cmd_clightning_up "$@" ;;
+    down)    shift; cmd_clightning_down "$@" ;;
+    restart) shift; cmd_clightning_restart "$@" ;;
+    logs)    shift; cmd_clightning_logs "$@" ;;
+    *) err "bitstack clightning: unknown subcommand: $1 (see: bitstack clightning help)" ;;
+  esac
+}
+
 # Passthrough wrapper: forwards every argument verbatim to lightning-cli
 # inside the running lightningd container, same reasoning as
 # cmd_bitcoin_cli (no 'help' interception -- lightning-cli has its own help
@@ -1418,18 +1431,6 @@ cmd_clightning_cli() {
     || err "lightningd container not found (stack up but service not ready?) -- check: docker service ps ${BITSTACK_CLN_STACK_NAME}_lightningd"
 
   docker exec -i "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" "$@"
-}
-
-cmd_clightning() {
-  case "${1:-}" in
-    ""|help|-h|--help) help_clightning; return 0 ;;
-    up)      shift; cmd_clightning_up "$@" ;;
-    down)    shift; cmd_clightning_down "$@" ;;
-    restart) shift; cmd_clightning_restart "$@" ;;
-    logs)    shift; cmd_clightning_logs "$@" ;;
-    cli)     shift; cmd_clightning_cli "$@" ;;
-    *) err "bitstack clightning: unknown subcommand: $1 (see: bitstack clightning help)" ;;
-  esac
 }
 
 # Build a multisig wallet descriptor from hardware wallet key exports.
@@ -1543,6 +1544,7 @@ main() {
     phoenixd) shift; cmd_phoenixd "$@" ;;
     phoenix-cli) shift; cmd_phoenix_cli "$@" ;;
     clightning) shift; cmd_clightning "$@" ;;
+    clightning-cli) shift; cmd_clightning_cli "$@" ;;
     *) err "Unknown command: ${cmd}. Try 'bitstack help'" ;;
   esac
 }

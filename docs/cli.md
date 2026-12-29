@@ -27,6 +27,8 @@ One docker-swarm stack per file in [stacks/](../stacks/):
   `up`, `down`, `restart`, and `logs [-f]`, and prints its help when run bare.
   Give a new one the same shape: `bitstack_deploy_<name>` does the work,
   `cmd_<name>_up` wraps it.
+- A service's own command-line tool gets a separate top-level command named
+  `<name>-cli` (`bitcoin-cli`, `clightning-cli`, `phoenix-cli`).
 - Commands that deploy a stack first start what it needs, if its container is
   not running (`bitstack_ensure_bitcoind`, `bitstack_ensure_electrs`). Running
   dependencies are left alone, never upgraded or restarted. Stopping does not
@@ -260,9 +262,10 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     like `~/.bitcoin`/`~/.bitstack/electrs-db` -- stable across
     `bitstack clightning down`/`restart`. Subcommands: `down` (stop just
     this stack; bitcoind/electrs/tor untouched), `restart`, `logs
-    [-f|--follow]`, and `cli [args...]` (passthrough to `lightning-cli`
-    inside the container, same forwarding/no-`help`-interception pattern
-    as `bitstack bitcoin-cli`).
+    [-f|--follow]`.
+  - `bitstack clightning-cli [args...]` -- passthrough to `lightning-cli`
+    inside the running lightningd container. Like `bitstack bitcoin-cli`, it
+    does not intercept `help`, which is a real `lightning-cli` command.
   - `bitstack phoenixd up` -- deploy ACINQ's phoenixd as its own swarm stack
     (`phoenixd.yml`), the same way as
     `bitstack clightning up`: never started by `bitstack up`, and joined to the
