@@ -1,7 +1,7 @@
 bitstack electrs -- Deploy electrs and manage its onion address
 
 Runs electrs and tor as their own stack. 'bitstack up' deploys it together with
-bitcoind, which must be running.
+bitcoind.
 
 The onion address lets a remote Sparrow reach electrs over Tor. It stays the
 same across restarts and resets unless you change it here.
@@ -10,7 +10,7 @@ Usage:
   bitstack electrs <command>
 
 Commands:
-  up                    Deploy electrs and tor only; safe to rerun
+  up                    Deploy electrs and tor, and bitcoind if needed
   down                  Stop electrs and tor; the index is kept
   restart               Stop and redeploy electrs and tor
   logs [-f]             Show logs; -f, --follow streams them

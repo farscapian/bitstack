@@ -1,13 +1,13 @@
 bitstack clightning -- Deploy and manage a Core Lightning node
 
 Runs lightningd against the local bitcoind, as a separate stack that
-'bitstack up' does not start. Requires bitcoind to be running.
+'bitstack up' does not start. Starts bitcoind first if it is not running.
 
 Usage:
   bitstack clightning [command]
 
 Commands:
-  (none)          Deploy the node; safe to rerun
+  (none)          Deploy the node, and bitcoind if needed; safe to rerun
   down            Stop the node; its data is kept
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them

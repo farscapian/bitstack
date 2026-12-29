@@ -23,6 +23,10 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 - electrs and tor used to be in the `bitstack` stack. `bitstack up` and
   `bitstack electrs up`/`down` remove them from there if found
   (`bitstack_remove_combined_electrum`), without restarting bitcoind.
+- Commands that deploy a stack first start what it needs, if its container is
+  not running (`bitstack_ensure_bitcoind`, `bitstack_ensure_electrs`). Running
+  dependencies are left alone, never upgraded or restarted. Stopping does not
+  cascade.
 - The files take their variables from the environment (listed at the top of
   each); `bitstack.sh` sets them and builds the images first.
 
@@ -244,7 +248,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     same way as `bitstack up`'s images (`bitstack_ensure_image`, tagged by
     resolved version) -- but deliberately **not** part of `bitstack up`
     itself, so it only starts on this explicit command, never as a side
-    effect of any other one. Requires the bitcoind stack already
+    effect of any other one. Starts bitcoind first if it is not
     running -- lightningd reaches bitcoind over
     `bitcoind:8332` RPC and the shared `~/.bitcoin/.cookie` (read-only
     bind mount, same pattern as electrs). Its own node data (HSM seed,
@@ -261,11 +265,9 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     bitcoind stack's overlay network. Subcommands:
     `down`, `restart`, `logs [-f|--follow]`. `~/.phoenix` is mounted as its
     data dir and kept across `down`/`restart`.
-    - Starts bitcoind and/or the electrum stack first if their containers are
-      not running, and leaves running ones alone. It does not wait for electrs
-      to answer before deploying: phoenixd retries every few seconds, and opens
+    - Does not wait for electrs to answer before deploying: phoenixd retries every few seconds, and opens
       its API only once connected to electrs (hence the longer wait for the API
-      after a cold start). `down` stops only phoenixd.
+      after a cold start).
     - No ports are published. The HTTP API listens on the container's
       loopback only; use `bitstack phoenix-cli`.
     - phoenixd writes `seed.dat` before showing its first-run prompts, and a

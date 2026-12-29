@@ -153,12 +153,9 @@ bitstack_remove_combined_electrum() {
 }
 
 # Builds local/electrs and local/tor if needed and deploys stacks/electrum.yml
-# on the bitcoind stack's overlay network.
+# on the bitcoind stack's overlay network. Callers must have deployed that stack.
 bitstack_deploy_electrum() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_ELECTRUM_SIBLINGS
-
-  bitstack_stack_exists "${BITSTACK_STACK_NAME}" \
-    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack bitcoind up' first (electrs needs a local bitcoind to talk to)."
 
   local node_uid node_gid
   node_uid="$(id -u "${BITSTACK_NODE_USER}")"
@@ -228,6 +225,22 @@ Onion:    ${onion_line}
 Wallet:   bitstack sparrow   (installs Sparrow on first run; auto: local when co-resident with electrs, else onion)
 
 INFO
+}
+
+# Start a dependency of $1 (the name to show) if it is not running. One that is
+# running is left alone, so that starting a service never upgrades or restarts
+# another. Do not call these in an if, && or ||: that turns off 'set -e' inside
+# them, and a failed build would be ignored.
+bitstack_ensure_bitcoind() {
+  [[ -z "$(bitstack_bitcoind_container)" ]] || return 0
+  info "$1 needs bitcoind, which is not running -- starting it"
+  bitstack_deploy_bitcoind
+}
+
+bitstack_ensure_electrs() {
+  [[ -z "$(bitstack_electrs_container)" ]] || return 0
+  info "$1 needs electrs, which is not running -- starting it"
+  bitstack_deploy_electrum
 }
 
 # Deploys the bitcoind and electrum stacks. clightning and phoenixd have their
@@ -769,6 +782,7 @@ cmd_electrs_up() {
   (( $# == 0 )) || err "bitstack electrs up: unexpected argument: $1 (see: bitstack electrs help)"
 
   bitstack_require_node_user
+  bitstack_ensure_bitcoind electrs
   bitstack_deploy_electrum
 }
 
@@ -1168,20 +1182,12 @@ cmd_phoenixd_deploy() {
 
   bitstack_confirm_phoenixd_wallet
 
-  # Running dependencies are left alone, so starting phoenixd never upgrades or
-  # restarts them. phoenixd retries electrs until it answers but opens its API
-  # only then, so allow time for a cold start.
+  # phoenixd retries electrs until it answers but opens its API only then, so
+  # allow time for a cold start.
   local api_timeout=60
-  if [[ -z "$(bitstack_bitcoind_container)" ]]; then
-    info "phoenixd needs bitcoind, which is not running -- starting it"
-    bitstack_deploy_bitcoind
-    api_timeout=300
-  fi
-  if [[ -z "$(bitstack_electrs_container)" ]]; then
-    info "phoenixd needs electrs, which is not running -- starting it"
-    bitstack_deploy_electrum
-    api_timeout=300
-  fi
+  [[ -n "$(bitstack_bitcoind_container)" && -n "$(bitstack_electrs_container)" ]] || api_timeout=300
+  bitstack_ensure_bitcoind phoenixd
+  bitstack_ensure_electrs phoenixd
 
   local phoenixd_tag phoenixd_version image_version
   phoenixd_tag="$(bitstack_latest_tag ACINQ/phoenixd "${BITSTACK_PHOENIXD_FALLBACK}")"
@@ -1289,14 +1295,16 @@ cmd_phoenix_cli() {
 # BITSTACK_CLIGHTNING_DIR, and deploys stacks/clightning.yml as its own separate
 # swarm stack (BITSTACK_CLN_STACK_NAME) joining the bitcoind stack's overlay
 # network. This is the only place lightningd starts -- never a side effect
-# of 'bitstack up' -- and requires that stack already running, since
+# of 'bitstack up' -- and starts bitcoind first if it is not running, since
 # lightningd talks to bitcoind over that network.
 cmd_clightning_deploy() {
   bitstack_require_node_user
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_CLN_SIBLINGS
 
-  bitstack_stack_exists "${BITSTACK_STACK_NAME}" \
-    || err "Stack '${BITSTACK_STACK_NAME}' is not running -- run 'bitstack up' first (clightning needs a local bitcoind to talk to)."
+  # lightningd needs an answer from bitcoind, so allow time for a cold start.
+  local rpc_timeout=60
+  [[ -n "$(bitstack_bitcoind_container)" ]] || rpc_timeout=300
+  bitstack_ensure_bitcoind clightning
 
   local node_uid node_gid
   node_uid="$(id -u "${BITSTACK_NODE_USER}")"
@@ -1331,7 +1339,7 @@ cmd_clightning_deploy() {
 
   info "Waiting for lightningd's RPC to come up (first run generates its HSM seed; can take a bit)"
   local container node_id=""
-  if container="$(bitstack_wait_clightning_rpc 60)"; then
+  if container="$(bitstack_wait_clightning_rpc "${rpc_timeout}")"; then
     if command -v jq >/dev/null 2>&1; then
       node_id="$(docker exec "$container" lightning-cli --lightning-dir="${BITSTACK_CLIGHTNING_DIR}" getinfo 2>/dev/null | jq -r '.id' 2>/dev/null)"
     fi
