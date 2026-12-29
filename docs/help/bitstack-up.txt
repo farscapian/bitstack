@@ -15,5 +15,5 @@ Notes:
   - The onion address is sensitive, so 'up' does not print it.
   - To deploy only one stack, use 'bitstack bitcoind up' or
     'bitstack electrs up'.
-  - clightning and phoenixd are not included; start them with 'bitstack
-    clightning' and 'bitstack phoenixd'.
+  - clightning and phoenixd are not included; start them with
+    'bitstack clightning up' and 'bitstack phoenixd up'.

@@ -22,6 +22,7 @@ Commands:
                         (ED25519-V3:<base64>, or the bare base64)
 
 Examples:
+  bitstack electrs up
   bitstack electrs logs -f
   bitstack electrs show
   bitstack electrs rotate-onion

@@ -1,7 +1,7 @@
 bitstack phoenix-cli -- Run phoenix-cli against the running phoenixd
 
 Passes all arguments to phoenix-cli inside the phoenixd container. Deploy the
-node with 'bitstack phoenixd' first.
+node with 'bitstack phoenixd up' first.
 
 Usage:
   bitstack phoenix-cli [args...]

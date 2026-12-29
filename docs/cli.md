@@ -8,8 +8,8 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 |------|-------------|----------|---------|-------|
 | `bitcoind.yml` | `bitstack` | bitcoind | `bitstack bitcoind up` | -- |
 | `electrum.yml` | `bitstack-electrum` | electrs, tor | `bitstack electrs up` | bitcoind |
-| `clightning.yml` | `bitstack-cln` | lightningd | `bitstack clightning` | bitcoind |
-| `phoenixd.yml` | `bitstack-phoenixd` | phoenixd | `bitstack phoenixd` | electrum |
+| `clightning.yml` | `bitstack-cln` | lightningd | `bitstack clightning up` | bitcoind |
+| `phoenixd.yml` | `bitstack-phoenixd` | phoenixd | `bitstack phoenixd up` | electrum |
 
 - `bitstack up`/`down` handle the first two, in dependency order. The
   Lightning nodes only ever start on their own command.
@@ -23,6 +23,10 @@ One docker-swarm stack per file in [stacks/](../stacks/):
 - electrs and tor used to be in the `bitstack` stack. `bitstack up` and
   `bitstack electrs up`/`down` remove them from there if found
   (`bitstack_remove_combined_electrum`), without restarting bitcoind.
+- Every service command (`bitcoind`, `electrs`, `clightning`, `phoenixd`) has
+  `up`, `down`, `restart`, and `logs [-f]`, and prints its help when run bare.
+  Give a new one the same shape: `bitstack_deploy_<name>` does the work,
+  `cmd_<name>_up` wraps it.
 - Commands that deploy a stack first start what it needs, if its container is
   not running (`bitstack_ensure_bitcoind`, `bitstack_ensure_electrs`). Running
   dependencies are left alone, never upgraded or restarted. Stopping does not
@@ -239,7 +243,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     network over its own bundled Tor client. (`bitstack sparrow` itself
     still requires electrs running first -- unchanged by this command.)
 
-  - `bitstack clightning` -- deploy a Core Lightning (lightningd) node
+  - `bitstack clightning up` -- deploy a Core Lightning (lightningd) node
     (the signed static release, with `bitcoin-cli` from the running bitcoind
     image) against the local bitcoind, as its own separate docker-swarm stack
     (`clightning.yml`) joining the overlay network `bitcoind.yml` already
@@ -259,9 +263,9 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
     [-f|--follow]`, and `cli [args...]` (passthrough to `lightning-cli`
     inside the container, same forwarding/no-`help`-interception pattern
     as `bitstack bitcoin-cli`).
-  - `bitstack phoenixd` -- deploy ACINQ's phoenixd as its own swarm stack
+  - `bitstack phoenixd up` -- deploy ACINQ's phoenixd as its own swarm stack
     (`phoenixd.yml`), the same way as
-    `bitstack clightning`: never started by `bitstack up`, and joined to the
+    `bitstack clightning up`: never started by `bitstack up`, and joined to the
     bitcoind stack's overlay network. Subcommands:
     `down`, `restart`, `logs [-f|--follow]`. `~/.phoenix` is mounted as its
     data dir and kept across `down`/`restart`.
@@ -272,7 +276,7 @@ Two entry points at the repo root, replacing the old `deploy-bitcoin-node.sh`:
       loopback only; use `bitstack phoenix-cli`.
     - phoenixd writes `seed.dat` before showing its first-run prompts, and a
       service has no terminal to answer them. So the stack passes
-      `--agree-to-terms-of-service`, and `bitstack phoenixd` asks for the
+      `--agree-to-terms-of-service`, and `bitstack phoenixd up` asks for the
       confirmation itself when `~/.phoenix/seed.dat` does not exist.
     - Two instances must never share a wallet: `down` waits for the container
       to exit (not just the service), and deploying is refused while a

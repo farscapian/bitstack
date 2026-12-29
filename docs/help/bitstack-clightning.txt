@@ -4,17 +4,17 @@ Runs lightningd against the local bitcoind, as a separate stack that
 'bitstack up' does not start. Starts bitcoind first if it is not running.
 
 Usage:
-  bitstack clightning [command]
+  bitstack clightning <command>
 
 Commands:
-  (none)          Deploy the node, and bitcoind if needed; safe to rerun
+  up              Deploy the node, and bitcoind if needed; safe to rerun
   down            Stop the node; its data is kept
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them
   cli [args...]   Run lightning-cli inside the container
 
 Examples:
-  bitstack clightning
+  bitstack clightning up
   bitstack clightning logs -f
   bitstack clightning cli getinfo
   bitstack clightning cli help      # lightning-cli's own help

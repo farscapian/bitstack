@@ -13,6 +13,7 @@ Commands:
   config        Print the node's bitcoin.conf
 
 Examples:
+  bitstack bitcoind up
   bitstack bitcoind logs -f
   bitstack bitcoind config
 

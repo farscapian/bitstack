@@ -1,4 +1,5 @@
-# phoenixd. Deployed only by 'bitstack phoenixd' -- never by 'bitstack up'.
+# phoenixd. Deployed only by 'bitstack phoenixd up' -- never by
+# 'bitstack up'.
 # Joins the overlay network created by bitcoind.yml (external: true) and
 # connects to electrs, so bitcoind.yml and electrum.yml must be up first.
 #
@@ -10,7 +11,7 @@ services:
     # phoenixd ignores SIGTERM as PID 1, so run it under docker's init.
     init: true
     # A service has no terminal to answer phoenixd's first-run prompts on.
-    # 'bitstack phoenixd' asks for the same confirmation before it deploys.
+    # 'bitstack phoenixd up' asks for the same confirmation before it deploys.
     command:
       - --agree-to-terms-of-service
     volumes:

@@ -1,5 +1,5 @@
-# Core Lightning. Deployed only by 'bitstack clightning' -- never by
-# 'bitstack up'. Joins the overlay network created by bitcoind.yml (external:
+# Core Lightning. Deployed only by 'bitstack clightning up' -- never
+# by 'bitstack up'. Joins the overlay network created by bitcoind.yml (external:
 # true), so that stack must be up first; it does not need electrum.yml.
 #
 # Interpolated at deploy time from the environment:

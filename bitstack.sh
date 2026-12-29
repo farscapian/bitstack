@@ -625,7 +625,7 @@ cmd_bitcoind_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs "${BITSTACK_STACK_NAME}" bitcoind "${follow}" "bitstack up"
+  bitstack_service_logs "${BITSTACK_STACK_NAME}" bitcoind "${follow}" "bitstack bitcoind up"
 }
 
 cmd_bitcoind_config() {
@@ -814,7 +814,7 @@ cmd_electrs_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs "${BITSTACK_ELECTRUM_STACK_NAME}" electrs "${follow}" "bitstack up"
+  bitstack_service_logs "${BITSTACK_ELECTRUM_STACK_NAME}" electrs "${follow}" "bitstack electrs up"
 }
 
 # Shows the Tor onion address publishing electrs' Electrum RPC port,
@@ -1163,16 +1163,15 @@ No wallet found in ${BITSTACK_PHOENIXD_DIR}; phoenixd will create one.
 INFO
   local reply=""
   read -r -p "Type 'I understand' to continue: " reply 2>/dev/null </dev/tty \
-    || err "Creating a phoenixd wallet needs confirmation -- run 'bitstack phoenixd' in a terminal."
+    || err "Creating a phoenixd wallet needs confirmation -- run 'bitstack phoenixd up' in a terminal."
   [[ "${reply,,}" == "i understand" ]] || err "Not confirmed; no wallet was created."
 }
 
 # Builds the local/phoenixd image if needed and deploys stacks/phoenixd.yml as
 # its own swarm stack on the bitcoind stack's overlay network, like
-# cmd_clightning_deploy. Never a side effect of 'bitstack up', but starts
+# bitstack_deploy_clightning. Never a side effect of 'bitstack up', but starts
 # bitcoind and electrs itself if they are not running.
-cmd_phoenixd_deploy() {
-  bitstack_require_node_user
+bitstack_deploy_phoenixd() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_PHOENIXD_SIBLINGS
 
   # Earlier versions ran phoenixd in the foreground as a container of this
@@ -1227,6 +1226,14 @@ INFO
     warn "Check: bitstack info, and bitstack phoenixd logs -f"
   fi
 }
+cmd_phoenixd_up() {
+  help_requested "${1:-}" && { help_phoenixd; return 0; }
+  (( $# == 0 )) || err "bitstack phoenixd up: unexpected argument: $1 (see: bitstack phoenixd help)"
+
+  bitstack_require_node_user
+  bitstack_deploy_phoenixd
+}
+
 
 # Idempotent: fine to call with no phoenixd stack up.
 cmd_phoenixd_down() {
@@ -1243,7 +1250,7 @@ cmd_phoenixd_restart() {
   (( $# == 0 )) || err "bitstack phoenixd restart: unexpected argument: $1 (see: bitstack phoenixd help)"
 
   cmd_phoenixd_down
-  cmd_phoenixd_deploy
+  cmd_phoenixd_up
 }
 
 cmd_phoenixd_logs() {
@@ -1257,13 +1264,13 @@ cmd_phoenixd_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs "${BITSTACK_PHOENIXD_STACK_NAME}" phoenixd "${follow}" "bitstack phoenixd"
+  bitstack_service_logs "${BITSTACK_PHOENIXD_STACK_NAME}" phoenixd "${follow}" "bitstack phoenixd up"
 }
 
 cmd_phoenixd() {
   case "${1:-}" in
-    "")    cmd_phoenixd_deploy ;;
-    help|-h|--help) help_phoenixd ;;
+    ""|help|-h|--help) help_phoenixd; return 0 ;;
+    up)      shift; cmd_phoenixd_up "$@" ;;
     down)    shift; cmd_phoenixd_down "$@" ;;
     restart) shift; cmd_phoenixd_restart "$@" ;;
     logs)    shift; cmd_phoenixd_logs "$@" ;;
@@ -1280,7 +1287,7 @@ cmd_phoenix_cli() {
   [[ "${1:-}" == "help" ]] && { help_phoenix_cli; return 0; }
 
   bitstack_require_node_user
-  bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}" || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd' first."
+  bitstack_stack_exists "${BITSTACK_PHOENIXD_STACK_NAME}" || err "Stack '${BITSTACK_PHOENIXD_STACK_NAME}' is not running -- run 'bitstack phoenixd up' first."
 
   local container
   container="$(bitstack_phoenixd_container)"
@@ -1297,8 +1304,7 @@ cmd_phoenix_cli() {
 # network. This is the only place lightningd starts -- never a side effect
 # of 'bitstack up' -- and starts bitcoind first if it is not running, since
 # lightningd talks to bitcoind over that network.
-cmd_clightning_deploy() {
-  bitstack_require_node_user
+bitstack_deploy_clightning() {
   bitstack_require_siblings "${SCRIPT_DIR}" BITSTACK_CLN_SIBLINGS
 
   # lightningd needs an answer from bitcoind, so allow time for a cold start.
@@ -1355,6 +1361,14 @@ INFO
     warn "lightningd RPC not ready yet -- check: docker service logs -f ${BITSTACK_CLN_STACK_NAME}_lightningd"
   fi
 }
+cmd_clightning_up() {
+  help_requested "${1:-}" && { help_clightning; return 0; }
+  (( $# == 0 )) || err "bitstack clightning up: unexpected argument: $1 (see: bitstack clightning help)"
+
+  bitstack_require_node_user
+  bitstack_deploy_clightning
+}
+
 
 cmd_clightning_down() {
   help_requested "${1:-}" && { help_clightning; return 0; }
@@ -1370,7 +1384,7 @@ cmd_clightning_restart() {
   (( $# == 0 )) || err "bitstack clightning restart: unexpected argument: $1 (see: bitstack clightning help)"
 
   cmd_clightning_down
-  cmd_clightning_deploy
+  cmd_clightning_up
 }
 
 cmd_clightning_logs() {
@@ -1384,7 +1398,7 @@ cmd_clightning_logs() {
   done
 
   bitstack_require_node_user
-  bitstack_service_logs "${BITSTACK_CLN_STACK_NAME}" lightningd "${follow}" "bitstack clightning"
+  bitstack_service_logs "${BITSTACK_CLN_STACK_NAME}" lightningd "${follow}" "bitstack clightning up"
 }
 
 # Passthrough wrapper: forwards every argument verbatim to lightning-cli
@@ -1396,7 +1410,7 @@ cmd_clightning_logs() {
 # lightning-cli exit code as bitstack's own exit code.
 cmd_clightning_cli() {
   bitstack_require_node_user
-  bitstack_stack_exists "${BITSTACK_CLN_STACK_NAME}" || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning' first."
+  bitstack_stack_exists "${BITSTACK_CLN_STACK_NAME}" || err "Stack '${BITSTACK_CLN_STACK_NAME}' is not running -- run 'bitstack clightning up' first."
 
   local container
   container="$(bitstack_clightning_container)"
@@ -1408,8 +1422,8 @@ cmd_clightning_cli() {
 
 cmd_clightning() {
   case "${1:-}" in
-    "")    cmd_clightning_deploy ;;
-    help|-h|--help) help_clightning ;;
+    ""|help|-h|--help) help_clightning; return 0 ;;
+    up)      shift; cmd_clightning_up "$@" ;;
     down)    shift; cmd_clightning_down "$@" ;;
     restart) shift; cmd_clightning_restart "$@" ;;
     logs)    shift; cmd_clightning_logs "$@" ;;

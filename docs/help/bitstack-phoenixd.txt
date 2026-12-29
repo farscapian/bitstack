@@ -5,14 +5,18 @@ Runs ACINQ's phoenixd against your own electrs, as a separate stack that
 running.
 
 Usage:
-  bitstack phoenixd [command]
+  bitstack phoenixd <command>
 
 Commands:
-  (none)          Deploy the node, and bitcoind and electrs if needed; safe to
+  up              Deploy the node, and bitcoind and electrs if needed; safe to
                   rerun
   down            Stop the node; its data is kept
   restart         Stop and redeploy the node
   logs [-f]       Show logs; -f, --follow streams them
+
+Examples:
+  bitstack phoenixd up
+  bitstack phoenixd logs -f
 
 Notes:
   phoenixd is not usable until bitcoind and electrs have synced.
